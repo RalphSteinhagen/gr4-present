@@ -106,7 +106,7 @@ void renderFrame(Viewer& viewer) {
         }
         trackFinger(viewer, event);
 #ifdef GR4_PRESENT_HAS_OPENDIGITIZER
-        DigitizerUi::TouchHandler<>::processSDLEvent(event); // its own finger state, for touching the charts
+        gr::od::TouchHandler<>::onSdlEvent(event); // its own finger state, for touching the charts
 #endif
         // a browser grants a touch its activation as the finger lifts, a click and a key as they go down; a click on the
         // side menu is the menu's: going full screen would use its activation up, and Load's picker needs it
@@ -131,7 +131,7 @@ void renderFrame(Viewer& viewer) {
 
     releaseStale(viewer.input.fingers, SDL_GetTicksNS());
 #ifdef GR4_PRESENT_HAS_OPENDIGITIZER
-    DigitizerUi::TouchHandler<>::updateGestures();
+    gr::od::TouchHandler<>::updateGestures();
 #endif
     tendLiveGraphs(viewer);
 
@@ -149,7 +149,7 @@ void renderFrame(Viewer& viewer) {
     }
     viewer.input.fingers.lifted.reset(); // a flick made while no deck was shown turns no page later
 #ifdef GR4_PRESENT_HAS_OPENDIGITIZER
-    DigitizerUi::TouchHandler<>::endFrame();
+    gr::od::TouchHandler<>::endFrame();
 #endif
 
     tendDeckFiles(viewer);

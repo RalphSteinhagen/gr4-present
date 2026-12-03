@@ -275,13 +275,13 @@ int main() {
     // Ground truth: every id the workflows of a deck outside this repository name (beams and echoes: trigger,
     // localisation, filter, spectra), as they spell them
     "a block a deck's own workflow names can be built under its spelling"_test = [] {
-        constexpr std::array kNamed{"DigitizerUi::ImControlNumber", "gr::audio::AudioSink<float32>", "gr::audio::AudioSourceMultiplexed<float32>", "gr::basic::SignalGenerator<float32>", "gr::basic::StreamsToTensor<float32>", "gr::basic::StreamToDataSet<float32>", "gr::basic::TensorToStreams<float32>", //
-            "gr::blocks::fft::FFT<float32, gr::DataSet<float32>>", "gr::blocks::fft::STFT<float32>", "gr::blocks::fileio::WavSource<float32>", "gr::blocks::fourier::PeakDetector", "gr::blocks::math::Add<float32, std::plus<float32>>", "gr::blocks::math::ExpressionSISO<float32>",                         //
-            "gr::blocks::math::Histogram<float32>", "gr::blocks::math::Multiply<float32, std::multiplies<float32>>", "gr::blocks::math::SubtractPair<float32, std::minus<float32>>", "gr::blocks::trigger::Coincidence", "gr::blocks::trigger::LevelTrigger<float32>",                                         //
-            "gr::blocks::trigger::MultiChannelRecorder<float32>", "gr::blocks::trigger::SchmittTriggerNoInterpolation<float32>", "gr::blocks::trigger::TimeInterval<float64>", "gr::blocks::type::converter::Convert<float64, float32>",                                                                       //
-            "gr::filter::BasicFilterProto<float32, gr::Resampling<1, 1, false>>", "gr::filter::Correlator<float32>", "gr::filter::IQDemodulator<float32, gr::Resampling<1024, 1, false>>", "gr::filter::PhaseUnwrap<float32>", "gr::localisation::PairCrossCorrelation<float32>",                              //
-            "gr::localisation::PairCrossSpectra<float32>", "gr::localisation::PairDelay<float32>", "gr::localisation::PhaseSlopeDelay<float32>", "gr::localisation::SourceFromDelays<float32>", "gr::present::blocks::Deinterleave<float32>", "gr::testing::NullSink<float32>",                                //
-            "opendigitizer::Arithmetic<float32>", "opendigitizer::ImPlotSink<float32>", "opendigitizer::ImPlotSink<gr::DataSet<float32>>", "opendigitizer::ImPlotSink<gr::Tensor<float32>>", "opendigitizer::charts::LocalisationChart", "opendigitizer::charts::TensorRowsChart"};
+        constexpr std::array kNamed{"gr::od::ImControlNumber", "gr::audio::AudioSink<float32>", "gr::audio::AudioSourceMultiplexed<float32>", "gr::basic::SignalGenerator<float32>", "gr::basic::StreamsToTensor<float32>", "gr::basic::StreamToDataSet<float32>", "gr::basic::TensorToStreams<float32>", //
+            "gr::blocks::fft::FFT<float32, gr::DataSet<float32>>", "gr::blocks::fft::STFT<float32>", "gr::blocks::fileio::WavSource<float32>", "gr::blocks::fourier::PeakDetector", "gr::blocks::math::Add<float32, std::plus<float32>>", "gr::blocks::math::ExpressionSISO<float32>",                    //
+            "gr::blocks::math::Histogram<float32>", "gr::blocks::math::Multiply<float32, std::multiplies<float32>>", "gr::blocks::math::SubtractPair<float32, std::minus<float32>>", "gr::blocks::trigger::Coincidence", "gr::blocks::trigger::LevelTrigger<float32>",                                    //
+            "gr::blocks::trigger::MultiChannelRecorder<float32>", "gr::blocks::trigger::SchmittTriggerNoInterpolation<float32>", "gr::blocks::trigger::TimeInterval<float64>", "gr::blocks::type::converter::Convert<float64, float32>",                                                                  //
+            "gr::filter::BasicFilterProto<float32, gr::Resampling<1, 1, false>>", "gr::filter::Correlator<float32>", "gr::filter::IQDemodulator<float32, gr::Resampling<1024, 1, false>>", "gr::filter::PhaseUnwrap<float32>", "gr::localisation::PairCrossCorrelation<float32>",                         //
+            "gr::localisation::PairCrossSpectra<float32>", "gr::localisation::PairDelay<float32>", "gr::localisation::PhaseSlopeDelay<float32>", "gr::localisation::SourceFromDelays<float32>", "gr::present::blocks::Deinterleave<float32>", "gr::testing::NullSink<float32>",                           //
+            "opendigitizer::Arithmetic<float32>", "opendigitizer::ImPlotSink<float32>", "opendigitizer::ImPlotSink<gr::DataSet<float32>>", "opendigitizer::ImPlotSink<gr::Tensor<float32>>", "gr::od::charts::LocalisationChart", "gr::od::charts::TensorRowsChart"};
         for (const std::string_view id : kNamed) {
             expect(gr::globalBlockRegistry().create(id, {}) != nullptr) << id << " is not a block the registry builds";
         }
@@ -294,7 +294,7 @@ int main() {
         std::vector<std::string_view> ids{"opendigitizer::charts::RDSView", "opendigitizer::TagSink<uint8>", "gr::audio::AudioSinkMultiplexed<float32>", "gr::digital::RDSDecoder", //
             "gr::filter::HilbertTransform<float32, gr::filter::HilbertOutput::complex>", "gr::filter::FrequencyXlatingFilter<complex<float32>>", "gr::basic::KeepMInN<complex<float32>>"};
 #ifdef GR4_PRESENT_HAS_RTLSDR
-        ids.insert(ids.end(), {"gr::blocks::sdr::RTL2832Source<complex<float32>>", "DigitizerUi::ImControlRTL2832Connect"});
+        ids.insert(ids.end(), {"gr::blocks::sdr::RTL2832Source<complex<float32>>", "gr::od::ImControlRTL2832Connect"});
 #endif
         for (const std::string_view id : ids) {
             expect(gr::globalBlockRegistry().create(id, {}) != nullptr) << id << " is not a block the registry builds";
