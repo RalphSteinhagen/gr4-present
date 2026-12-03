@@ -169,6 +169,13 @@ void advanceLoading(Viewer& viewer) {
         viewer.diagnostics.report(DiagnosticKind::unsupportedBlock, viewer.loader.manifest().entry, warning);
     }
     viewer.reportedClips.clear();
+    // built from the deck's files on first sight; a reload or an edited file builds them again
+    viewer.slides.svgTimelines.clear();
+    viewer.slides.svgFigures.clear();
+    viewer.slides.plans.clear();
+    viewer.slides.figuresShown.clear();
+    viewer.slides.svgMorph.reset();
+    viewer.slides.stepMorph.reset();
     Fonts::instance().stageDeck(viewer.loader.manifest(), [&viewer](std::string_view reference) { return viewer.loader.figureBytes(reference); }, viewer.diagnostics);
     for (const Section& section : viewer.sections) {
         reportFontChoices(viewer, viewIdOf(section), section.document);
@@ -205,6 +212,23 @@ void advanceLoading(Viewer& viewer) {
         for (const Block& block : section.document.blocks) {
             if (block.kind == BlockKind::directive && block.info == "grid") {
                 viewer.diagnostics.report(DiagnosticKind::unsupportedBlock, std::format("{}/:::grid", at.viewId), "is now called `:::place`; read as such");
+            }
+        }
+        if (const AnimationPlan plan = animationPlanOf(section.document); !plan.notes.empty() || !plan.rules.empty()) {
+            const std::string subject = std::format("{}/:::animate", at.viewId);
+            for (const std::string& note : plan.notes) {
+                viewer.diagnostics.report(DiagnosticKind::unsupportedBlock, subject, note);
+            }
+            const View* view = viewer.navigator.graph.find(at.viewId);
+            for (const AnimationPlan::StepRule& rule : plan.rules) {
+                if (view != nullptr && static_cast<std::size_t>(rule.step) >= view->stepCount) {
+                    viewer.diagnostics.report(DiagnosticKind::unsupportedBlock, subject, std::format("`step {}:` names a step the slide does not have; it has {} (add a `:::step`)", rule.step, view->stepCount));
+                }
+                for (const std::string& name : rule.names) {
+                    if (plan.tracksFile.empty() && std::ranges::none_of(plan.loops, [&name](const AnimationPlan::Loop& loop) { return loop.name == name; })) {
+                        viewer.diagnostics.report(DiagnosticKind::unsupportedBlock, subject, std::format("`step {}:` names `{}`, which is no loop of the slide", rule.step, name));
+                    }
+                }
             }
         }
         // an unknown effect or transition would otherwise be drawn as the default without a word
@@ -281,10 +305,19 @@ void advanceLoading(Viewer& viewer) {
             }
         }
     }
-    viewer.documentView.imageFor = [&viewer](std::string_view reference) {
+    viewer.documentView.imageFor = [&viewer](std::string_view reference) -> const Texture* {
+        for (const SvgFigureRun* run : viewer.slides.figuresShown) {
+            if (run->source == reference && run->texture.id != 0) {
+                return &run->texture;
+            }
+        }
         const ImVec2 viewportSize = ImGui::GetMainViewport()->Size;
         const float  columnWidth  = DocumentView::columnWidth(viewportSize.x, Fonts::slideBodySize(viewportSize.x, viewportSize.y));
         return viewer.figures.get(reference, static_cast<std::uint32_t>(columnWidth));
+    };
+    viewer.documentView.drawingFor = [&viewer](std::string_view reference) -> std::string_view {
+        const auto shown = std::ranges::find(viewer.slides.figuresShown, reference, &SvgFigureRun::source);
+        return shown == viewer.slides.figuresShown.end() ? std::string_view{} : std::string_view{(*shown)->shown};
     };
     viewer.documentView.linksFor          = [&viewer](std::string_view reference) { return viewer.figures.links(reference); };
     viewer.documentView.textRuns.labelsOf = [&viewer](std::string_view reference, std::span<const std::string> hidden) { return viewer.figures.labels(reference, hidden); };

@@ -653,7 +653,30 @@ float drawCode(Canvas canvas, const Theme& theme, ImFont* font, const Block& blo
     return y + padding - top;
 }
 
-[[nodiscard]] DocumentView::Placement placementFor(const Layout* layout, const Texture* backdrop, std::string_view backdropSource, std::span<const std::string> backdropHidden, const ImGuiViewport& viewport, Canvas canvas, const Rectangle& cameraFrame, float opacity, std::span<const std::string> claimed, float rotation) {
+[[nodiscard]] DocumentView::Placement placementFor(const Layout* layout, const Texture* backdrop, std::span<const DocumentView::BackdropLayer> backdropLayers, std::string_view backdropSource, std::span<const std::string> backdropHidden, std::string_view backdropDrawing, const ImGuiViewport& viewport, Canvas canvas, const Rectangle& cameraFrame, float opacity, std::span<const std::string> claimed, float rotation) {
+    const bool hasBackdrop  = backdropLayers.empty() ? backdrop != nullptr && backdrop->id != 0 : true;
+    const auto drawBackdrop = [&](ImVec2 low, ImVec2 high, ImVec2 uvLow, ImVec2 uvHigh) {
+        if (backdropLayers.empty()) {
+            canvas.image(backdrop->id, low, high, uvLow, uvHigh, dimmed(IM_COL32_WHITE, opacity), RecordedImageKind::master, backdropSource, 0.0f, false, backdropHidden);
+            return;
+        }
+        // recorded and made selectable once, whole, by `noteImage`
+        const Canvas drawnOnly{.list = canvas.list};
+        for (const DocumentView::BackdropLayer& layer : backdropLayers) {
+            if (layer.texture == nullptr || layer.texture->id == 0 || layer.area.width <= 0.0f || layer.area.height <= 0.0f) {
+                continue;
+            }
+            const ImVec2 shownLow{std::max(uvLow.x, layer.area.x), std::max(uvLow.y, layer.area.y)};
+            const ImVec2 shownHigh{std::min(uvHigh.x, layer.area.x + layer.area.width), std::min(uvHigh.y, layer.area.y + layer.area.height)};
+            if (shownHigh.x <= shownLow.x || shownHigh.y <= shownLow.y) {
+                continue;
+            }
+            const auto placed = [&](ImVec2 uv) { return ImVec2{low.x + (uv.x - uvLow.x) / (uvHigh.x - uvLow.x) * (high.x - low.x), low.y + (uv.y - uvLow.y) / (uvHigh.y - uvLow.y) * (high.y - low.y)}; };
+            const auto ownUv  = [&](ImVec2 uv) { return ImVec2{(uv.x - layer.area.x) / layer.area.width, (uv.y - layer.area.y) / layer.area.height}; };
+            drawnOnly.image(layer.texture->id, placed(shownLow), placed(shownHigh), ownUv(shownLow), ownUv(shownHigh), dimmed(IM_COL32_WHITE, opacity * layer.opacity), RecordedImageKind::master, backdropSource, 0.0f, false, backdropHidden);
+        }
+        canvas.noteImage(low, high, uvLow, uvHigh, dimmed(IM_COL32_WHITE, opacity), RecordedImageKind::master, backdropSource, 0.0f, false, backdropHidden, backdropDrawing);
+    };
     const float slideBody = Fonts::slideBodySize(viewport.Size.x, viewport.Size.y);
     // no master: type is sized from the viewport itself, so a phone reads the same either way up
     if (layout == nullptr || layout->width <= 0.0f || layout->height <= 0.0f) {
@@ -681,15 +704,14 @@ float drawCode(Canvas canvas, const Theme& theme, ImFont* font, const Block& blo
             split.splitHeight  = layout->height;
             split.middleFactor = middle / (splitBottom - splitTop);
             split.screenBottom = screenBottom;
-            if (canvas && backdrop != nullptr && backdrop->id != 0) {
-                const ImU32 tint  = dimmed(IM_COL32_WHITE, opacity);
+            if (canvas && hasBackdrop) {
                 const float right = viewport.Pos.x + viewport.Size.x;
                 const auto  band  = [&](float fromY, float toY) {
                     const ImVec2 low{viewport.Pos.x, split.mapY(fromY)};
                     const ImVec2 high{right, split.mapY(toY)};
                     const ImVec2 uvLow{0.0f, fromY / layout->height};
                     const ImVec2 uvHigh{1.0f, toY / layout->height};
-                    canvas.image(backdrop->id, low, high, uvLow, uvHigh, tint, RecordedImageKind::master, backdropSource, 0.0f, false, backdropHidden);
+                    drawBackdrop(low, high, uvLow, uvHigh);
                 };
                 band(0.0f, splitTop);
                 band(splitTop, splitBottom);
@@ -748,13 +770,13 @@ float drawCode(Canvas canvas, const Theme& theme, ImFont* font, const Block& blo
     const float partial  = std::clamp((1.0f - std::min(frame.width / layout->width, frame.height / layout->height)) * 4.0f, 0.0f, 1.0f);
     const float factor   = fitted + std::max(covering - fitted, 0.0f) * partial;
     // the camera keeps to the drawing within the room between title and words; a turning drawing gives this up
-    const float turned  = std::clamp(std::abs(rotation) / 90.0f, 0.0f, 1.0f);
-    const auto  kept    = [turned](float wanted, float from, float extent, float drawn) { return std::lerp(drawn >= extent ? std::clamp(wanted, from + extent - drawn, from) : wanted, wanted, turned); };
+    const float turned = std::clamp(std::abs(rotation) / 90.0f, 0.0f, 1.0f);
+    // a drawing exactly the size of its room leaves `from + extent - drawn` a rounding above `from`, so the bounds are ordered
+    const auto  kept    = [turned](float wanted, float from, float extent, float drawn) { return std::lerp(drawn >= extent ? std::clamp(wanted, std::min(from + extent - drawn, from), from) : wanted, wanted, turned); };
     const float originX = kept(viewport.Pos.x + viewport.Size.x * 0.5f - (frame.x + frame.width * 0.5f) * factor, viewport.Pos.x, viewport.Size.x, layout->width * factor);
     const float originY = kept(viewport.Pos.y + above + room * 0.5f - (frame.y + frame.height * 0.5f) * factor, viewport.Pos.y + above, room, layout->height * factor);
 
-    if (canvas && backdrop != nullptr && backdrop->id != 0) {
-        const ImU32 tint = dimmed(IM_COL32_WHITE, opacity);
+    if (canvas && hasBackdrop) {
         // a drawing under a caption is clipped to its room, never behind the title or words
         const ImVec2         captionRoomLow{viewport.Pos.x, viewport.Pos.y + above};
         const ImVec2         captionRoomHigh{viewport.Pos.x + viewport.Size.x, viewport.Pos.y + above + room};
@@ -762,7 +784,7 @@ float drawCode(Canvas canvas, const Theme& theme, ImFont* font, const Block& blo
         const int            turnFrom = canvas.list->VtxBuffer.Size;
         const ImVec2         drawnLow{originX, originY};
         const ImVec2         drawnHigh{originX + layout->width * factor, originY + layout->height * factor};
-        canvas.image(backdrop->id, drawnLow, drawnHigh, ImVec2{0.0f, 0.0f}, ImVec2{1.0f, 1.0f}, tint, RecordedImageKind::master, backdropSource, 0.0f, false, backdropHidden);
+        drawBackdrop(drawnLow, drawnHigh, ImVec2{0.0f, 0.0f}, ImVec2{1.0f, 1.0f});
         if (caption) {
             // only a drawing under a caption turns; its words are pinned to the view
             const ImVec2 pivot{viewport.Pos.x + viewport.Size.x * 0.5f, viewport.Pos.y + above + room * 0.5f};
@@ -1009,7 +1031,7 @@ DocumentView::Placement DocumentView::bodyPlacement(bool paint) const {
     for (const auto& [id, unusedResource] : areaContent) {
         claimed.push_back(id);
     }
-    return placementFor(layout, layoutBackdrop, layoutSource, layoutHidden, *viewport, Canvas{paint ? ImGui::GetWindowDrawList() : nullptr, recording, &textRuns}, cameraFrame, opacity, claimed, cameraRotation);
+    return placementFor(layout, layoutBackdrop, backdropLayers, layoutSource, layoutHidden, backdropDrawing, *viewport, Canvas{paint ? ImGui::GetWindowDrawList() : nullptr, recording, &textRuns}, cameraFrame, opacity, claimed, cameraRotation);
 }
 
 float DocumentView::heightOf(const Theme& theme, const Document& contents, float width, float bodyPixels, float room, const BoxOptions& options) {
@@ -1077,7 +1099,9 @@ void DocumentView::draw(const Theme& theme) {
         wordsNeed             = std::min(without + probe.bodyPixels, viewport->Size.y * 0.45f);
     }
 
-    Placement where = bodyPlacement(true); // draws the backdrop
+    const int backdropFrom = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+    Placement where        = bodyPlacement(true); // draws the backdrop
+    backdropVertices       = {backdropFrom, ImGui::GetWindowDrawList()->VtxBuffer.Size};
     sizedAsSaid(where, slideSize, true);
     if (afterBackdrop) {
         afterBackdrop(*drawnInto);
@@ -1308,7 +1332,7 @@ void DocumentView::draw(const Theme& theme) {
             const float  factor = std::min(box.width / art->width, box.height / art->height);
             const ImVec2 size{art->width * factor, art->height * factor};
             const ImVec2 origin{box.x + (box.width - size.x) * 0.5f, box.y + (box.height - size.y) * 0.5f};
-            into.image(art->id, origin, ImVec2{origin.x + size.x, origin.y + size.y}, ImVec2{0.0f, 0.0f}, ImVec2{1.0f, 1.0f}, tint, imageKindOf(reference), reference);
+            into.image(art->id, origin, ImVec2{origin.x + size.x, origin.y + size.y}, ImVec2{0.0f, 0.0f}, ImVec2{1.0f, 1.0f}, tint, imageKindOf(reference), reference, 0.0f, false, {}, drawingFor ? drawingFor(reference) : std::string_view{});
         } else {
             into.rect(lowCorner(box), highCorner(box), dimmed(faded.text, 0.35f), kPlaceholderRounding);
             const std::string label = "missing: " + reference;
@@ -1997,7 +2021,7 @@ auto DocumentView::layoutPass(const Theme& theme, const Document& contents, floa
                     }
                     const float origin = left + (width - size.x) * 0.5f;
                     if (canvas) {
-                        canvas.image(texture->id, ImVec2{origin, cursor}, ImVec2{origin + size.x, cursor + size.y}, ImVec2{0.0f, 0.0f}, ImVec2{1.0f, 1.0f}, dimmed(IM_COL32_WHITE, opacity), imageKindOf(image.target), image.target);
+                        canvas.image(texture->id, ImVec2{origin, cursor}, ImVec2{origin + size.x, cursor + size.y}, ImVec2{0.0f, 0.0f}, ImVec2{1.0f, 1.0f}, dimmed(IM_COL32_WHITE, opacity), imageKindOf(image.target), image.target, 0.0f, false, {}, drawingFor ? drawingFor(image.target) : std::string_view{});
                         for (const SvgLink& link : linksFor ? linksFor(image.target) : std::span<const SvgLink>{}) {
                             const Rectangle area{.x = origin + link.area.x * size.x, .y = cursor + link.area.y * size.y, .width = link.area.width * size.x, .height = link.area.height * size.y};
                             linkAreas.push_back(LinkArea{.target = link.target, .area = area});

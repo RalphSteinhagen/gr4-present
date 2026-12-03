@@ -26,6 +26,7 @@ public:
     [[nodiscard]] static Texture load(std::span<const unsigned char> encodedPng);
     [[nodiscard]] static Texture loadRgba(std::span<const unsigned char> pixels, int width, int height);
     [[nodiscard]] static Texture loadLogo(ColourScheme scheme);
+    void                         replaceRgba(std::span<const unsigned char> pixels, int wide, int tall); // in place at the same size
     void                         release() noexcept;
     void                         swap(Texture& other) noexcept;
 

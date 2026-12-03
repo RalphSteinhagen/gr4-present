@@ -156,8 +156,12 @@ void Canvas::filledCircle(ImVec2 centre, float radius, ImU32 colour) const {
     }
 }
 
-void Canvas::image(ImTextureID texture, ImVec2 low, ImVec2 high, ImVec2 uvLow, ImVec2 uvHigh, ImU32 tint, RecordedImageKind kind, std::string_view source, float size, bool display, std::span<const std::string> hidden) const {
+void Canvas::image(ImTextureID texture, ImVec2 low, ImVec2 high, ImVec2 uvLow, ImVec2 uvHigh, ImU32 tint, RecordedImageKind kind, std::string_view source, float size, bool display, std::span<const std::string> hidden, std::string_view drawing) const {
     list->AddImage(texture, low, high, uvLow, uvHigh, tint);
+    noteImage(low, high, uvLow, uvHigh, tint, kind, source, size, display, hidden, drawing);
+}
+
+void Canvas::noteImage(ImVec2 low, ImVec2 high, ImVec2 uvLow, ImVec2 uvHigh, ImU32 tint, RecordedImageKind kind, std::string_view source, float size, bool display, std::span<const std::string> hidden, std::string_view drawing) const {
     if (runs != nullptr && runs->labelsOf && (kind == RecordedImageKind::figure || kind == RecordedImageKind::master) && uvHigh.x > uvLow.x && uvHigh.y > uvLow.y) {
         const ImVec2 scale{(high.x - low.x) / (uvHigh.x - uvLow.x), (high.y - low.y) / (uvHigh.y - uvLow.y)};
         for (const DrawnLabel& label : runs->labelsOf(source, hidden)) {
@@ -176,7 +180,7 @@ void Canvas::image(ImTextureID texture, ImVec2 low, ImVec2 high, ImVec2 uvLow, I
     if (recording != nullptr) {
         const Rectangle imageRectangle{.x = low.x, .y = low.y, .width = high.x - low.x, .height = high.y - low.y};
         const Rectangle uvRectangle{.x = uvLow.x, .y = uvLow.y, .width = uvHigh.x - uvLow.x, .height = uvHigh.y - uvLow.y};
-        RecordedImage   recordedImage{.kind = kind, .source = std::string{source}, .at = imageRectangle, .uv = uvRectangle, .tint = tint, .clip = clipOf(*list), .size = size, .display = display, .hidden = {hidden.begin(), hidden.end()}};
+        RecordedImage   recordedImage{.kind = kind, .source = std::string{source}, .at = imageRectangle, .uv = uvRectangle, .tint = tint, .clip = clipOf(*list), .size = size, .display = display, .hidden = {hidden.begin(), hidden.end()}, .drawing = std::string{drawing}};
         recording->primitives.emplace_back(std::move(recordedImage));
     }
 }

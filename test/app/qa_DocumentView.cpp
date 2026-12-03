@@ -471,6 +471,7 @@ struct Scenario {
     std::string_view slideSize   = {};    // `size:` of the slide's layout; empty is the deck's body
     float            stepSeconds = -1.0f; // since the step was reached; negative has it arrived already
     std::string_view boxesTitle  = {};    // the `useBoxes` slide's heading; empty is a one-word title
+    bool             layered     = false; // the master drawn as layers, an animation's, the first a moving one in its box
 };
 
 // immortal for the same reason the recorded results are: the suite below iterates it from a static destructor
@@ -483,6 +484,7 @@ const std::vector<Scenario>& kScenarios = *new std::vector<Scenario>{
     {.name = "document-drawing-bare", .scheme = ColourScheme::dark, .step = 0, .source = "", .anchor = "ring", .useDrawing = true},
     {.name = "document-layout", .scheme = ColourScheme::dark, .step = 0, .source = kLaidOut, .useMaster = true},
     {.name = "document-half-faded", .scheme = ColourScheme::dark, .step = 0, .source = kLaidOut, .useMaster = true, .opacity = 0.5f},
+    {.name = "document-layers", .scheme = ColourScheme::dark, .step = 0, .source = kLaidOut, .useMaster = true, .layered = true},
     {.name = "document-camera-title", .scheme = ColourScheme::dark, .step = 0, .source = kLaidOut, .useMaster = true, .anchor = "title"},
     {.name = "document-region-in-area", .scheme = ColourScheme::dark, .step = 0, .source = kRegionInArea, .useMaster = true},
     {.name = "document-region-bars", .scheme = ColourScheme::dark, .step = 0, .source = kRegionWithBars, .useMaster = true},
@@ -689,6 +691,10 @@ void drawScenario(const Scenario& scenario) {
             view.cameraFrame = Rectangle{.x = framed->x, .y = framed->y, .width = framed->width, .height = framed->height};
         }
     }
+    if (scenario.layered) {
+        view.backdropLayers  = {{.texture = view.layoutBackdrop, .opacity = 1.0f, .area = {.x = 0.25f, .y = 0.25f, .width = 0.5f, .height = 0.5f}}, {.texture = view.layoutBackdrop, .opacity = 1.0f}};
+        view.backdropDrawing = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>)svg";
+    }
     if (scenario.useDrawing) {
         view.layout         = &drawing;
         view.layoutBackdrop = drawingFigures.get("figures/facility.svg", static_cast<std::uint32_t>(ImGui::GetMainViewport()->Size.x), hiddenAt(drawing, 0));
@@ -873,6 +879,13 @@ const boost::ut::suite<"DocumentView"> documentViewTests = [] {
         };
         const auto has = [](const std::vector<RecordedImage>& found, RecordedImageKind kind, std::string_view source) { return std::ranges::any_of(found, [&](const RecordedImage& image) { return image.kind == kind && image.source == source && image.at.width > 0.0f; }); };
         expect(has(images("document-layout"), RecordedImageKind::master, "figures/master.svg")) << "the master is recorded by its reference";
+        const std::vector<RecordedImage> layered = images("document-layers") | std::views::filter([](const RecordedImage& image) { return image.kind == RecordedImageKind::master; }) | std::ranges::to<std::vector>();
+        const std::vector<RecordedImage> whole   = images("document-layout") | std::views::filter([](const RecordedImage& image) { return image.kind == RecordedImageKind::master; }) | std::ranges::to<std::vector>();
+        expect(fatal(eq(layered.size(), whole.size()))) << "a master drawn in two layers is recorded as the master alone is, once per band";
+        for (std::size_t index = 0UZ; index < whole.size(); ++index) {
+            expect(layered[index].at == whole[index].at and layered[index].uv == whole[index].uv) << "with the master's geometry, though its first layer was a box";
+            expect(layered[index].drawing.starts_with("<svg")) << "and the text it was shown as";
+        }
         expect(has(images("document-maths"), RecordedImageKind::formula, "e^{i\\pi} + 1 = 0")) << "an inline formula is recorded by its LaTeX";
         expect(has(images("document-maths"), RecordedImageKind::formula, "\\int_{-\\infty}^{\\infty} e^{-x^2} \\, dx = \\sqrt{\\pi}")) << "a displayed formula is recorded by its LaTeX";
         expect(has(images("document-qr"), RecordedImageKind::qrCode, "https://ralphsteinhagen.github.io/gr4-present")) << "a QR code is recorded by the address it encodes";
@@ -1293,6 +1306,23 @@ const boost::ut::suite<"DocumentView"> documentViewTests = [] {
                 expect(gt(found[index], 3UZ)) << scheme.scenario << ": no pixel carries the " << accents[index].first << " accent";
             }
         }
+    };
+
+    // a master drawn as layers (a box-sized one first, a full one over it) is the master drawn whole: it reaches every part of
+    // the slide, the accent bar and the ring in the corner included, and nothing else shows
+    "a master drawn in backdrop layers fills the slide as the master drawn whole does"_test = [] {
+        const std::filesystem::path layered = Harness::captureDirectory() / "document-layers.png";
+        const std::filesystem::path whole   = Harness::captureDirectory() / "document-layout.png";
+        expect(std::filesystem::exists(layered) && std::filesystem::exists(whole));
+        if (!std::filesystem::exists(layered) || !std::filesystem::exists(whole)) {
+            return;
+        }
+        const ComparisonResult result = compareScreenshot(layered, whole);
+        expect(result.matches) << "the layered master differs from the whole one: " << result.message;
+        const auto shot = readScreenshot(layered);
+        expect(fatal(shot.has_value()));
+        const std::uint32_t accent = shot->at(shot->width / 2, 3); // the master's accent bar along the top edge
+        expect(accent != shot->at(2, 2 + shot->height / 2)) << "the master's accent bar is missing from the layered frame";
     };
 
     // Ground truth: GFM's delimiter row decides placement; the captures differ only in colons
@@ -1795,6 +1825,9 @@ const boost::ut::suite<"DocumentView"> documentViewTests = [] {
     };
 
     for (const Scenario& scenario : kScenarios) {
+        if (scenario.layered) {
+            continue; // checked against the whole master's capture above, not against a reference of its own
+        }
         const std::filesystem::path captured  = Harness::captureDirectory() / (scenario.name + ".png");
         const std::filesystem::path reference = Harness::referenceDirectory() / (scenario.name + ".png");
 

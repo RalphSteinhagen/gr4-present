@@ -317,7 +317,8 @@ float revealSecondsOf(Viewer& viewer, std::string_view kind) {
 }
 
 void tendEffects(Viewer& viewer) {
-    // the frame rate is the only clock every platform has; only backgrounds and viewports give up resolution
+    // the frame rate is the only clock every platform has; only backgrounds and viewports give up resolution, an
+    // animated drawing keeps its own and drops frames instead, since a blurred line or face reads worse than a late one
     const float display  = onTouchDevice() ? 30.0f : 60.0f;
     const int   frame    = ImGui::GetFrameCount();
     const auto  halvable = [frame](const auto& entry) { return entry.second.lastFrame == frame && entry.second.renderer != nullptr && (entry.first.starts_with("background:") || entry.first.starts_with("viewport:")); };
