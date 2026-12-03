@@ -16,6 +16,13 @@ namespace gr::present {
     return {text.data() + from, std::min(count, text.size() - from)};
 }
 
+/// `text` without the white space at either end
+[[nodiscard]] constexpr std::string_view trim(std::string_view text) noexcept {
+    constexpr std::string_view kBlank = " \t\n\r\f\v";
+    const std::size_t          first  = text.find_first_not_of(kBlank);
+    return first == std::string_view::npos ? std::string_view{} : std::string_view{text.data() + first, text.find_last_not_of(kBlank) - first + 1UZ};
+}
+
 } // namespace gr::present
 
 #endif // GR4_PRESENT_SLICE_HPP

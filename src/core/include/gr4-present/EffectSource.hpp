@@ -96,8 +96,9 @@ struct ParsedEffect {
 inline constexpr std::array<std::string_view, 21> kTransitionNames{"morph", "cut", "fade", "fade-through", "camera", "zoom", "push", "push-left", "push-right", "push-up", "push-down", "cover", "cover-left", "cover-right", "cover-up", "cover-down", "uncover", "uncover-left", "uncover-right", "uncover-up", "uncover-down"};
 
 /// the `in=` values a step or a box arrives with on the CPU; anything else names an effect, else arrives as `fade`
-/// and is reported
-inline constexpr std::array<std::string_view, 4> kRevealNames{"fade", "rise", "wipe", "grow"};
+/// and is reported; `morph` morphs a drawn master from the step before (doc/user-guide.md), its words arriving as
+/// `fade`
+inline constexpr std::array<std::string_view, 5> kRevealNames{"fade", "rise", "wipe", "grow", "morph"};
 
 /// whether `word` names one of the viewer's own transitions or reveals (cut, fade, push-left, rise, …), which win over
 /// an effect file of the same name

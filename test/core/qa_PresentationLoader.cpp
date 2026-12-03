@@ -608,6 +608,12 @@ const suite<"PresentationLoader"> presentationLoaderTests = [] {
         expect(files.optional == std::vector<std::string>{"effects/hexagons.glsl"});
     };
 
+    "an animation's sidecar and the drawing it names are fetched with the deck"_test = [] {
+        const Document     document = parseMarkdown("# A\n\n:::animate\ntracks: figures/wave.anim\nsource: figures/car.svg\nloop wave: wave 180 140 @amplitude\n:::\n");
+        const FilesToFetch files    = filesToFetch(document, Manifest{}, {});
+        expect(files.wanted == std::vector<std::string>{"figures/wave.anim", "figures/car.svg"});
+    };
+
     "a layout's picture per colour scheme is fetched for both schemes"_test = [] {
         const Document     document = parseMarkdown("# A\n\n:::layout\nsource: figures/light.svg | figures/dark.svg\ntransition: fade\n:::\n");
         const FilesToFetch files    = filesToFetch(document, Manifest{}, {});
