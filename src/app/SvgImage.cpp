@@ -3,6 +3,7 @@
 #include "BuiltinFace.hpp"
 
 #include <gr4-present/Number.hpp>
+#include <gr4-present/Slice.hpp>
 
 #include <gr4-present/export/PageRecording.hpp>
 
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -24,8 +26,6 @@
 #include <span>
 #include <string>
 #include <utility>
-
-#include <gnuradio-4.0/TriggerMatcher.hpp> // trim
 
 namespace gr::present {
 
@@ -42,14 +42,6 @@ bool registerFallbackFonts() {
         return add(BuiltinFace::body, false, false) && add(BuiltinFace::bold, true, false) && add(BuiltinFace::italic, false, true) && add(BuiltinFace::boldItalic, true, true);
     }();
     return registered;
-}
-
-void hide(lunasvg::Document& document, std::span<const std::string> hiddenIds) {
-    for (const std::string& id : hiddenIds) {
-        if (auto element = document.getElementById(id); !element.isNull()) {
-            element.setAttribute("display", "none");
-        }
-    }
 }
 
 [[nodiscard]] std::optional<RasterImage> rasterise(const std::unique_ptr<lunasvg::Document>& document, std::uint32_t targetWidth) {
@@ -71,8 +63,15 @@ void hide(lunasvg::Document& document, std::span<const std::string> hiddenIds) {
     if (bitmap.isNull()) {
         return std::nullopt;
     }
-    bitmap.convertToRGBA();
+    return rgbaOf(bitmap);
+}
 
+} // namespace
+
+RasterImage rgbaOf(lunasvg::Bitmap& bitmap) {
+    bitmap.convertToRGBA();
+    const auto  width  = static_cast<std::uint32_t>(bitmap.width());
+    const auto  height = static_cast<std::uint32_t>(bitmap.height());
     RasterImage image{.width = width, .height = height, .rgba = {}};
     image.rgba.resize(static_cast<std::size_t>(width) * height * 4UZ);
     for (std::uint32_t row = 0U; row < height; ++row) {
@@ -80,8 +79,6 @@ void hide(lunasvg::Document& document, std::span<const std::string> hiddenIds) {
     }
     return image;
 }
-
-} // namespace
 
 bool svgTextHasAFont() { return registerFallbackFonts(); }
 
@@ -100,8 +97,8 @@ namespace {
 
 using Attributes = std::vector<std::pair<std::string, std::string>>;
 
-/// `name="value"` pairs of one tag, with `style` declarations folded in as if they were attributes
-[[nodiscard]] Attributes attributesOf(std::string_view tag) {
+/// `style` kept as one attribute
+[[nodiscard]] Attributes rawAttributesOf(std::string_view tag) {
     Attributes  attributes;
     std::size_t at = tag.find_first_of(" \t\r\n");
     while (at != std::string_view::npos && at < tag.size()) {
@@ -120,20 +117,33 @@ using Attributes = std::vector<std::pair<std::string, std::string>>;
         }
         std::string name{tag.substr(nameStart, equals - nameStart)};
         std::erase_if(name, [](char letter) { return letter == ' ' || letter == '\t' || letter == '\n' || letter == '\r'; });
-        std::string value{tag.substr(open + 1UZ, close - open - 1UZ)};
+        attributes.emplace_back(std::move(name), std::string{tag.substr(open + 1UZ, close - open - 1UZ)});
+        at = close + 1UZ;
+    }
+    return attributes;
+}
+
+[[nodiscard]] Attributes declarationsOf(std::string_view style) {
+    Attributes declarations;
+    for (const auto declaration : style | std::views::split(';')) {
+        const std::string_view text{declaration.begin(), declaration.end()};
+        const std::size_t      colon = text.find(':');
+        if (colon != std::string_view::npos) {
+            declarations.emplace_back(trim(text.substr(0UZ, colon)), trim(text.substr(colon + 1UZ)));
+        }
+    }
+    return declarations;
+}
+
+/// `name="value"` pairs of one tag, with `style` declarations folded in as if they were attributes
+[[nodiscard]] Attributes attributesOf(std::string_view tag) {
+    Attributes attributes;
+    for (auto& [name, value] : rawAttributesOf(tag)) {
         if (name == "style") {
-            for (const auto declaration : value | std::views::split(';')) {
-                const std::string_view text{declaration.begin(), declaration.end()};
-                const std::size_t      colon = text.find(':');
-                if (colon == std::string_view::npos) {
-                    continue;
-                }
-                attributes.emplace_back(gr::trigger::detail::trim(text.substr(0UZ, colon)), gr::trigger::detail::trim(text.substr(colon + 1UZ)));
-            }
+            std::ranges::move(declarationsOf(value), std::back_inserter(attributes));
         } else {
             attributes.emplace_back(std::move(name), std::move(value));
         }
-        at = close + 1UZ;
     }
     return attributes;
 }
@@ -145,17 +155,73 @@ using Attributes = std::vector<std::pair<std::string, std::string>>;
 
 } // namespace
 
-std::vector<SvgElementName> svgElementNames(std::string_view source) {
-    std::vector<SvgElementName> names;
-    // lunasvg keeps only the attributes it renders, so `data-` attributes are read from the text
+std::vector<SvgElement> svgElementsOf(std::string_view source) {
+    std::vector<SvgElement>  elements;
+    std::vector<std::size_t> open;
+    // lunasvg keeps only the attributes it renders, so `data-` attributes and the tree's names are read from the text
     for (std::size_t at = source.find('<'); at != std::string_view::npos; at = source.find('<', at + 1UZ)) {
-        const std::size_t tagEnd     = source.find('>', at);
-        const auto        attributes = attributesOf(source.substr(at, tagEnd == std::string_view::npos ? std::string_view::npos : tagEnd - at));
-        if (const std::string_view id = valueOf(attributes, "id").value_or(""); !id.empty()) {
-            names.push_back(SvgElementName{.id = std::string{id}, .kind = std::string{valueOf(attributes, "data-present").value_or("")}, .step = parseNumber<int>(valueOf(attributes, "data-step").value_or("")).value_or(0)});
+        const std::string_view rest = source.substr(at);
+        if (rest.starts_with("<!--") || rest.starts_with("<![CDATA[")) {
+            at = source.find(rest.starts_with("<!--") ? "-->" : "]]>", at);
+            if (at == std::string_view::npos) {
+                break;
+            }
+            continue;
+        }
+        const std::size_t tagEnd = source.find('>', at);
+        if (tagEnd == std::string_view::npos) {
+            break;
+        }
+        const char next = rest.size() > 1UZ ? rest[1] : '>';
+        if (next == '/') {
+            if (!open.empty()) {
+                elements[open.back()].end = tagEnd + 1UZ;
+                open.pop_back();
+            }
+        } else if (next != '?' && next != '!') {
+            const std::string_view tag         = source.substr(at + 1UZ, tagEnd - at - 1UZ);
+            const bool             selfClosing = tag.ends_with('/');
+            const auto             attributes  = attributesOf(tag);
+            elements.push_back(SvgElement{
+                .name        = std::string{tag.substr(0UZ, tag.find_first_of(" \t\r\n/"))},
+                .id          = std::string{valueOf(attributes, "id").value_or("")},
+                .kind        = std::string{valueOf(attributes, "data-present").value_or("")},
+                .step        = parseNumber<int>(valueOf(attributes, "data-step").value_or("")).value_or(0),
+                .begin       = at,
+                .startTagEnd = tagEnd + 1UZ,
+                .end         = tagEnd + 1UZ, // until its end tag says otherwise
+                .parent      = open.empty() ? SvgElement::kNoParent : open.back(),
+            });
+            if (!selfClosing) {
+                open.push_back(elements.size() - 1UZ);
+            }
+        }
+        at = tagEnd;
+    }
+    return elements;
+}
+
+void hide(lunasvg::Document& document, std::span<const std::string> hiddenIds) {
+    for (const std::string& id : hiddenIds) {
+        if (auto element = document.getElementById(id); !element.isNull()) {
+            element.setAttribute("display", "none");
         }
     }
-    return names;
+}
+
+std::optional<std::string> svgPropertyOf(std::string_view startTag, std::string_view property) {
+    const Attributes attributes = rawAttributesOf(startTag);
+    if (const std::optional<std::string_view> style = valueOf(attributes, "style")) {
+        const Attributes declarations = declarationsOf(*style);
+        if (const std::optional<std::string_view> declared = valueOf(declarations, property)) {
+            return std::string{*declared};
+        }
+    }
+    return valueOf(attributes, property).transform([](std::string_view value) { return std::string{value}; });
+}
+
+std::vector<SvgElementName> svgElementNames(std::string_view source) {
+    return svgElementsOf(source) | std::views::filter([](const SvgElement& element) { return !element.id.empty(); }) | std::views::transform([](const SvgElement& element) { return SvgElementName{.id = element.id, .kind = element.kind, .step = element.step}; }) | std::ranges::to<std::vector>();
 }
 
 std::string drawingKey(std::string_view reference, std::span<const std::string> hiddenIds) {
@@ -286,7 +352,7 @@ struct SvgStyle {
 }
 
 [[nodiscard]] float lengthOf(const Attributes& attributes, std::string_view key, float whole, float fallback) {
-    const std::string_view trimmed = gr::trigger::detail::trim(valueOf(attributes, key).value_or(""));
+    const std::string_view trimmed = trim(valueOf(attributes, key).value_or(""));
     const bool             percent = trimmed.ends_with('%');
     const float            number  = numberOf(percent ? trimmed.substr(0UZ, trimmed.size() - 1UZ) : trimmed, std::numeric_limits<float>::quiet_NaN());
     return std::isnan(number) ? fallback : (percent ? number * whole / 100.0f : number);
@@ -469,7 +535,7 @@ using Definitions = std::map<std::string, Definition, std::less<>>;
 
 /// the id `url(#id)` names; empty for anything else
 [[nodiscard]] std::string_view urlId(std::string_view reference) {
-    reference = gr::trigger::detail::trim(reference);
+    reference = trim(reference);
     return reference.starts_with("url(#") && reference.ends_with(')') ? reference.substr(5UZ, reference.size() - 6UZ) : std::string_view{};
 }
 
@@ -555,7 +621,7 @@ struct NestedViewport {
     if (box.size() >= 4UZ && box[2] > 0.0f && box[3] > 0.0f) {
         viewport.wide                 = box[2];
         viewport.tall                 = box[3];
-        const std::string_view aspect = gr::trigger::detail::trim(valueOf(attributes, "preserveAspectRatio").value_or("xMidYMid meet"));
+        const std::string_view aspect = trim(valueOf(attributes, "preserveAspectRatio").value_or("xMidYMid meet"));
         float                  scaleX = wide / box[2];
         float                  scaleY = tall / box[3];
         if (!aspect.starts_with("none")) {
@@ -1164,6 +1230,153 @@ std::vector<float> numbersOf(std::string_view list) {
         at = static_cast<std::size_t>(end - list.data());
     }
     return numbers;
+}
+
+std::vector<CubicPath> cubicOutlineOf(std::string_view startTag) {
+    const std::string_view tag  = startTag.starts_with('<') ? startTag.substr(1UZ) : startTag;
+    const std::string_view name = tag.substr(0UZ, tag.find_first_of(" \t\r\n/>"));
+    if (!std::ranges::contains(kShapes, name)) {
+        return {};
+    }
+    plutovg_path_t* const   path = shapePath(name, attributesOf(tag));
+    std::vector<CubicPath>  outline;
+    plutovg_path_iterator_t it{};
+    plutovg_path_iterator_init(&it, path);
+    plutovg_point_t at[3];
+    const auto      current = [&outline] { return outline.back().points.back(); };
+    const auto      resumed = [&outline] { // a segment after a close starts a sub-path where the closed one began
+        if (outline.back().closed) {
+            outline.push_back(CubicPath{.points = {outline.back().points.front()}, .closed = false});
+        }
+    };
+    while (plutovg_path_iterator_has_next(&it)) {
+        switch (plutovg_path_iterator_next(&it, at)) {
+        case PLUTOVG_PATH_COMMAND_MOVE_TO: outline.push_back(CubicPath{.points = {Point{at[0].x, at[0].y}}, .closed = false}); break;
+        case PLUTOVG_PATH_COMMAND_LINE_TO: {
+            resumed();
+            const Point from = current();
+            const Point to{at[0].x, at[0].y};
+            outline.back().points.insert(outline.back().points.end(), {Point{from.x + (to.x - from.x) / 3.0f, from.y + (to.y - from.y) / 3.0f}, Point{from.x + 2.0f * (to.x - from.x) / 3.0f, from.y + 2.0f * (to.y - from.y) / 3.0f}, to});
+            break;
+        }
+        case PLUTOVG_PATH_COMMAND_CUBIC_TO:
+            resumed();
+            outline.back().points.insert(outline.back().points.end(), {Point{at[0].x, at[0].y}, Point{at[1].x, at[1].y}, Point{at[2].x, at[2].y}});
+            break;
+        case PLUTOVG_PATH_COMMAND_CLOSE: outline.back().closed = true; break;
+        }
+    }
+    plutovg_path_destroy(path);
+    return outline;
+}
+
+namespace {
+
+/// the text with the start tags `edit` changes rebuilt; `edit` takes the tag's name and attributes as written and
+/// returns the name it is to have, or nothing to leave the tag as it is; a renamed element's end tag follows
+template<typename TEdit>
+[[nodiscard]] std::string withTagsEdited(std::string_view source, TEdit edit) {
+    struct Replacement {
+        std::size_t from = 0UZ;
+        std::size_t to   = 0UZ;
+        std::string text;
+    };
+    std::vector<Replacement> replacements;
+    for (std::size_t at = source.find('<'); at != std::string_view::npos; at = source.find('<', at + 1UZ)) {
+        const std::size_t tagEnd = source.find('>', at);
+        if (tagEnd == std::string_view::npos) {
+            break;
+        }
+        if (std::string_view{"/!?"}.contains(source[at + 1UZ])) {
+            continue;
+        }
+        const std::string_view           tag         = source.substr(at + 1UZ, tagEnd - at - 1UZ);
+        const std::string_view           name        = tag.substr(0UZ, tag.find_first_of(" \t\r\n/"));
+        const bool                       selfClosing = tag.ends_with('/');
+        Attributes                       attributes  = rawAttributesOf(tag);
+        const std::optional<std::string> renamed     = edit(name, attributes);
+        if (!renamed.has_value()) {
+            continue;
+        }
+        std::string rebuilt = "<" + *renamed;
+        for (const auto& [attribute, value] : attributes) {
+            std::string escaped = value;
+            for (std::size_t quote = escaped.find('"'); quote != std::string::npos; quote = escaped.find('"', quote)) {
+                escaped.replace(quote, 1UZ, "&quot;");
+            }
+            rebuilt += std::format(R"( {}="{}")", attribute, escaped);
+        }
+        rebuilt += selfClosing ? "/>" : ">";
+        replacements.push_back({.from = at, .to = tagEnd + 1UZ, .text = std::move(rebuilt)});
+        if (!selfClosing && *renamed != name) {
+            const std::size_t end      = elementEnd(source, name, tagEnd);
+            const std::size_t endStart = end == std::string_view::npos ? end : end - name.size() - 3UZ;
+            if (endStart != std::string_view::npos) {
+                replacements.push_back({.from = endStart, .to = end, .text = std::format("</{}>", *renamed)});
+            }
+        }
+    }
+    std::ranges::sort(replacements, {}, &Replacement::from);
+    std::string edited;
+    std::size_t copied = 0UZ;
+    for (const Replacement& replacement : replacements) {
+        edited.append(source.substr(copied, replacement.from - copied));
+        edited += replacement.text;
+        copied = replacement.to;
+    }
+    edited.append(source.substr(copied));
+    return edited;
+}
+
+[[nodiscard]] std::optional<std::string_view> idOf(const Attributes& attributes) { return valueOf(attributes, "id"); }
+
+constexpr std::array<std::string_view, 16UZ> kShapeGeometry{"x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "points", "pathLength", "d"};
+
+} // namespace
+
+std::string withShapesAsPaths(std::string_view source, std::span<const std::string> ids) {
+    return withTagsEdited(source, [ids](std::string_view name, Attributes& attributes) -> std::optional<std::string> {
+        const std::optional<std::string_view> id = idOf(attributes);
+        if (name == "path" || !std::ranges::contains(kShapes, name) || !id.has_value() || !std::ranges::contains(ids, *id)) {
+            return std::nullopt;
+        }
+        std::string tag{name};
+        for (const auto& [attribute, value] : attributes | std::views::filter([](const auto& attribute) { return std::ranges::contains(kShapeGeometry, attribute.first); })) {
+            tag += std::format(R"( {}="{}")", attribute, value);
+        }
+        const std::string data = pathDataOf(cubicOutlineOf(tag));
+        std::erase_if(attributes, [&](const auto& attribute) { return std::ranges::contains(kShapeGeometry, attribute.first); });
+        attributes.emplace_back("d", data);
+        return std::string{"path"};
+    });
+}
+
+std::string withValues(std::string_view source, std::span<const SvgValue> values) {
+    return withTagsEdited(source, [values](std::string_view name, Attributes& attributes) -> std::optional<std::string> {
+        const std::optional<std::string_view> id = idOf(attributes);
+        if (!id.has_value() || !std::ranges::contains(values, *id, &SvgValue::id)) {
+            return std::nullopt;
+        }
+        const std::string ownId{*id};
+        for (const SvgValue& value : values | std::views::filter([&ownId](const SvgValue& candidate) { return candidate.id == ownId; })) {
+            std::erase_if(attributes, [&value](const auto& attribute) { return attribute.first == value.property; });
+            if (const auto style = std::ranges::find(attributes, std::string_view{"style"}, &Attributes::value_type::first); style != attributes.end()) {
+                std::string kept;
+                for (const auto& [property, declared] : declarationsOf(style->second)) {
+                    if (property != value.property) {
+                        kept += std::format("{}{}:{}", kept.empty() ? "" : ";", property, declared);
+                    }
+                }
+                if (kept.empty()) {
+                    attributes.erase(style);
+                } else {
+                    style->second = std::move(kept);
+                }
+            }
+            attributes.emplace_back(value.property, value.value);
+        }
+        return std::string{name};
+    });
 }
 
 bool isSvgReference(std::string_view reference) noexcept { return reference.ends_with(".svg") || reference.ends_with(".SVG"); }

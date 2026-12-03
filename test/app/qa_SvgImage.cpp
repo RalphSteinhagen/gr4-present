@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -754,6 +756,177 @@ const suite<"SvgImage"> svgImageTests = [] {
             const auto refused = outlineSvg(std::span{reinterpret_cast<const std::uint8_t*>(svg.data()), svg.size()}, {});
             expect(!refused.has_value() && refused.error().contains(said)) << (refused.has_value() ? std::string{"accepted"} : refused.error());
         }
+    };
+};
+
+const suite<"SvgImage: cubic outlines for a morph"> cubicOutlineTests = [] {
+    const auto samePoints = [](const std::vector<CubicPath>& a, const std::vector<CubicPath>& b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (std::size_t index = 0UZ; index < a.size(); ++index) {
+            if (a[index].closed != b[index].closed || a[index].points.size() != b[index].points.size()) {
+                return false;
+            }
+            for (std::size_t at = 0UZ; at < a[index].points.size(); ++at) {
+                if (std::abs(a[index].points[at].x - b[index].points[at].x) > 1e-4f || std::abs(a[index].points[at].y - b[index].points[at].y) > 1e-4f) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    const auto totalLength = [](const std::vector<CubicPath>& outline) { return std::ranges::fold_left(outline, 0.0f, [](float sum, const CubicPath& path) { return sum + lengthOf(path); }); };
+
+    "M L l H h V v Z walk a closed outline 50 long, each line a cubic with its controls on it"_test = [&] {
+        const std::vector<CubicPath> outline = cubicOutlineOf(R"(<path d="M0 0 L10 0 l0 10 H0 h5 V5 v-5 Z"/>)");
+        expect(fatal(eq(outline.size(), 1UZ)));
+        expect(outline[0].closed);
+        expect(eq(outline[0].points.size(), 1UZ + 3UZ * 6UZ)) << "six lines; the close back to the start is implied";
+        expect(approx(totalLength(outline), 50.0f, 1e-3f));
+        expect(outline[0].points[1] == Point{10.0f / 3.0f, 0.0f}) << "a third of the way";
+    };
+
+    "absolute and relative commands give the same outline: C c S s Q q T t A a"_test = [&] {
+        for (const auto& [absolute, relative] : {std::pair{"M5 5 C5 15 15 15 15 5 S25 -5 25 5", "m5 5 c0 10 10 10 10 0 s10 -10 10 0"}, std::pair{"M5 5 Q10 15 15 5 T25 5", "m5 5 q5 10 10 0 t10 0"}, std::pair{"M5 5 A10 10 0 0 1 25 5", "m5 5 a10 10 0 0 1 20 0"}}) {
+            expect(samePoints(cubicOutlineOf(std::format(R"(<path d="{}"/>)", absolute)), cubicOutlineOf(std::format(R"(<path d="{}"/>)", relative)))) << absolute;
+        }
+    };
+
+    "S reflects the previous control point, T the previous quadratic control"_test = [&] {
+        expect(samePoints(cubicOutlineOf(R"(<path d="M0 0 C0 10 10 10 10 0 S20 -10 20 0"/>)"), cubicOutlineOf(R"(<path d="M0 0 C0 10 10 10 10 0 C10 -10 20 -10 20 0"/>)")));
+        expect(samePoints(cubicOutlineOf(R"(<path d="M0 0 Q5 10 10 0 T20 0"/>)"), cubicOutlineOf(R"(<path d="M0 0 Q5 10 10 0 Q15 -10 20 0"/>)")));
+    };
+
+    "a quadratic becomes the cubic with controls two thirds of the way to its own"_test = [&] {
+        const std::vector<CubicPath> outline = cubicOutlineOf(R"(<path d="M0 0 Q6 12 12 0"/>)");
+        expect(fatal(eq(outline.size(), 1UZ) and eq(outline[0].points.size(), 4UZ)));
+        expect(approx(outline[0].points[1].x, 4.0f, 1e-4f) and approx(outline[0].points[1].y, 8.0f, 1e-4f));
+        expect(approx(outline[0].points[2].x, 8.0f, 1e-4f) and approx(outline[0].points[2].y, 8.0f, 1e-4f));
+    };
+
+    struct ShapeCase {
+        std::string_view    name;
+        std::string_view    markup;
+        float               length;
+        float               tolerance;
+        std::optional<bool> closed = std::nullopt; // unchecked where the shape's own definition does not say
+    };
+    constexpr float              kPi = std::numbers::pi_v<float>;
+    const std::vector<ShapeCase> shapes{
+        {.name = "half a circle of radius 10 is 10 pi long", .markup = R"(<path d="M0 0 A10 10 0 0 1 20 0"/>)", .length = 10.0f * kPi, .tolerance = 0.01f},
+        {.name = "circle", .markup = R"(<circle cx="50" cy="50" r="10"/>)", .length = 20.0f * kPi, .tolerance = 0.02f, .closed = true},
+        {.name = "ellipse: Ramanujan's approximation for semi-axes 20 and 10", .markup = R"(<ellipse cx="0" cy="0" rx="20" ry="10"/>)", .length = 96.884f, .tolerance = 0.05f},
+        {.name = "rect", .markup = R"(<rect x="1" y="2" width="10" height="20"/>)", .length = 60.0f, .tolerance = 1e-3f},
+        {.name = "rounded rect: four corners of radius 2", .markup = R"(<rect width="10" height="20" rx="2"/>)", .length = 60.0f - 16.0f + 4.0f * kPi, .tolerance = 0.02f},
+        {.name = "line", .markup = R"(<line x1="0" y1="0" x2="3" y2="4"/>)", .length = 5.0f, .tolerance = 1e-4f, .closed = false},
+        {.name = "polyline", .markup = R"(<polyline points="0,0 10,0 10,10"/>)", .length = 20.0f, .tolerance = 1e-4f, .closed = false},
+        {.name = "polygon", .markup = R"(<polygon points="0,0 10,0 10,10"/>)", .length = 20.0f + std::sqrt(200.0f), .tolerance = 1e-3f, .closed = true},
+    };
+
+    "basic shapes and an arc: each outlines as one path of the length geometry gives, open or closed as the shape is"_test = [&] {
+        for (const ShapeCase& shape : shapes) {
+            const std::vector<CubicPath> outline = cubicOutlineOf(shape.markup);
+            expect(fatal(eq(outline.size(), 1UZ))) << shape.name;
+            expect(approx(totalLength(outline), shape.length, shape.tolerance)) << shape.name;
+            if (shape.closed.has_value()) {
+                expect(eq(outline[0].closed, *shape.closed)) << shape.name;
+            }
+        }
+    };
+
+    "sub-paths: a second M starts one, and a segment after Z starts one where the closed one began"_test = [&] {
+        const std::vector<CubicPath> two = cubicOutlineOf(R"(<path d="M0 0 h10 M20 0 h10"/>)");
+        expect(fatal(eq(two.size(), 2UZ)));
+        expect(two[1].points.front() == Point{20.0f, 0.0f});
+        const std::vector<CubicPath> resumed = cubicOutlineOf(R"(<path d="M0 0 h10 v10 z l5 0"/>)");
+        expect(fatal(eq(resumed.size(), 2UZ)));
+        expect(resumed[0].closed and not resumed[1].closed);
+        expect(resumed[1].points.front() == Point{0.0f, 0.0f});
+        expect(resumed[1].points.back() == Point{5.0f, 0.0f});
+    };
+
+    "an element that is not a shape has no outline"_test = [] {
+        expect(cubicOutlineOf(R"(<g id="layer1">)").empty());
+        expect(cubicOutlineOf(R"(<text x="0">)").empty());
+    };
+};
+
+const suite<"SvgImage: the element tree"> elementTreeTests = [] {
+    "elements keep their names, ids, parents and extents; a comment, a declaration and CDATA are not elements"_test = [] {
+        constexpr std::string_view    kText    = R"svg(<?xml version="1.0"?><!-- <rect id="ghost"/> --><svg><g id="layer" data-present="markdown"><rect id="a" data-step="2"/><text id="t">x<![CDATA[<b>]]></text></g></svg>)svg";
+        const std::vector<SvgElement> elements = svgElementsOf(kText);
+        expect(fatal(eq(elements.size(), 4UZ)));
+        expect(eq(elements[0].name, std::string{"svg"}) and elements[0].parent == SvgElement::kNoParent);
+        expect(eq(elements[1].id, std::string{"layer"}) and eq(elements[1].kind, std::string{"markdown"}) and eq(elements[1].parent, 0UZ));
+        expect(eq(elements[2].id, std::string{"a"}) and eq(elements[2].step, 2) and eq(elements[2].parent, 1UZ));
+        expect(eq(kText.substr(elements[2].begin, elements[2].end - elements[2].begin), std::string_view{R"(<rect id="a" data-step="2"/>)"}));
+        expect(eq(kText.substr(elements[3].startTagEnd, elements[3].end - elements[3].startTagEnd), std::string_view{"x<![CDATA[<b>]]></text>"})) << "its content runs to its end tag";
+        expect(eq(svgElementNames(kText).size(), 3UZ)) << "only those with an id";
+    };
+};
+
+const suite<"SvgImage: the text applier"> applierTests = [] {
+    const auto largestDifference = [](const std::optional<RasterImage>& a, const std::optional<RasterImage>& b) {
+        if (!a || !b || a->rgba.size() != b->rgba.size()) {
+            return 256;
+        }
+        int largest = 0;
+        for (std::size_t at = 0UZ; at < a->rgba.size(); ++at) {
+            largest = std::max(largest, std::abs(static_cast<int>(a->rgba[at]) - static_cast<int>(b->rgba[at])));
+        }
+        return largest;
+    };
+    const auto bytes = [](const std::string& text) { return std::span{reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}; };
+
+    "every basic shape named becomes a path drawn as the shape was, and nothing else changes"_test = [&] {
+        const std::string              source = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect id="r" x="5" y="5" width="40" height="30" rx="6" fill="#336699"/><circle id="c" cx="80" cy="30" r="20" style="fill:#cc3300;stroke:#000000;stroke-width:2"/><ellipse id="e" cx="140" cy="30" rx="30" ry="12" fill="#009966"/><line id="l" x1="5" y1="60" x2="60" y2="90" stroke="#000000" stroke-width="3"/><polyline id="pl" points="70,60 90,90 110,60" fill="none" stroke="#663399" stroke-width="2"/><polygon id="pg" points="130,60 160,90 190,60" fill="#999900"/><circle id="kept" cx="180" cy="80" r="5"/></svg>)svg";
+        const std::vector<std::string> ids{"r", "c", "e", "l", "pl", "pg"};
+        const std::string              edited = withShapesAsPaths(source, ids);
+        for (const std::string& id : ids) {
+            expect(edited.contains(std::format(R"(<path id="{}")", id))) << id;
+        }
+        expect(edited.contains(R"(<circle id="kept" cx="180" cy="80" r="5"/>)")) << "a shape not named is left as written";
+        expect(not edited.contains("cx=\"80\"")) << "the circle's own geometry is gone";
+        expect(edited.contains("style=\"fill:#cc3300;stroke:#000000;stroke-width:2\"")) << "its style kept";
+        for (const std::string& id : ids) {
+            const std::string one = withShapesAsPaths(source, std::vector<std::string>{id});
+            expect(le(largestDifference(rasteriseSvg(bytes(source), 400U), rasteriseSvg(bytes(one), 400U)), 1)) << id << "drawn as before:" << one;
+        }
+    };
+
+    "a shape with children becomes a path with the same children, its end tag renamed"_test = [] {
+        const std::string edited = withShapesAsPaths(R"svg(<svg xmlns="http://www.w3.org/2000/svg"><rect id="r" width="4" height="4"><title>box</title></rect><g/></svg>)svg", std::vector<std::string>{"r"});
+        expect(edited.contains("<title>box</title></path><g/>")) << edited;
+    };
+
+    "a shape whose style quotes a value with \" becomes the same path as without it"_test = [] {
+        const auto pathOf = [](std::string_view style) {
+            const std::string edited = withShapesAsPaths(std::format(R"svg(<svg xmlns="http://www.w3.org/2000/svg"><rect id="r" {} x="10" y="20" width="30" height="40"/></svg>)svg", style), std::vector<std::string>{"r"});
+            const std::size_t data   = edited.find(" d=\"");
+            return data == std::string::npos ? std::string{} : edited.substr(data, edited.find('"', data + 4UZ) - data);
+        };
+        expect(not pathOf("").empty());
+        expect(eq(pathOf(R"(style='font-family:"Noto Sans"')"), pathOf(""))) << "the quoted family does not end the tag the outline is read from";
+    };
+
+    "a value written over an Inkscape style is the one both the screen and the PDF draw"_test = [&] {
+        const std::string               source = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect id="a" width="40" height="40" fill="#0000ff" style="fill:#00ff00;stroke:none"/></svg>)svg";
+        const std::array<SvgValue, 1UZ> red{{{.id = "a", .property = "fill", .value = "#ff0000"}}};
+        const std::string               edited = withValues(source, red);
+        expect(edited.contains(R"(style="stroke:none")")) << edited;
+        expect(edited.contains(R"(fill="#ff0000")"));
+        const std::optional<RasterImage> raster = rasteriseSvg(bytes(edited), 40U);
+        expect(fatal(raster.has_value()));
+        expect(eq(raster->rgba[0], 255U) and eq(raster->rgba[1], 0U) and eq(raster->rgba[2], 0U)) << "the screen draws red";
+        const auto drawing = outlineSvg(bytes(edited), {});
+        expect(fatal(drawing.has_value() and eq(drawing->paths.size(), 1UZ)));
+        expect(eq(drawing->paths[0].fill, 0xFF0000FFU)) << "and so does the PDF";
+    };
+
+    "values for several elements and a style emptied by them"_test = [] {
+        const std::string edited = withValues(R"svg(<svg><path id="p" d="M0 0" style="opacity:0.5"/><g id="g" transform="translate(1 2)"/></svg>)svg", std::vector<SvgValue>{{.id = "p", .property = "opacity", .value = "0.25"}, {.id = "p", .property = "d", .value = "M1 1 L2 2"}, {.id = "g", .property = "transform", .value = "rotate(30)"}});
+        expect(eq(edited, std::string{R"svg(<svg><path id="p" opacity="0.25" d="M1 1 L2 2"/><g id="g" transform="rotate(30)"/></svg>)svg"}));
     };
 };
 
