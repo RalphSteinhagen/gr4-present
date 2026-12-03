@@ -35,7 +35,7 @@ ColourScheme detectColourScheme(std::string_view forced) noexcept {
 #endif
 }
 
-constexpr ImU32 kLightSchemeInk = IM_COL32(0x6A, 0x6A, 0x6A, 0xFF);
+constexpr ImU32 kLightSchemeInk = IM_COL32(0x4A, 0x4A, 0x4A, 0xFF);
 constexpr ImU32 kDarkSchemeInk  = IM_COL32(0x9A, 0x9A, 0x9A, 0xFF);
 
 Theme themeFor(ColourScheme scheme) noexcept {

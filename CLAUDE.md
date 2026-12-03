@@ -8,7 +8,7 @@
 GR4's [`CLAUDE.md`](https://github.com/fair-acc/gnuradio4/blob/main/CLAUDE.md) is authoritative: the working agreement, design, naming, layout, documentation, C++23, GR4 conventions, testing, commits and the pre-submit checklist.
 Read it first.
 
-The local copies below are taken verbatim from GR4 `f0f48976` (2026-10-29), the pin in `cmake/DependenciesSHAs.cmake`, and are re-synced with each GR4 bump:
+The local copies below are taken verbatim from GR4 `b3faf998` (2026-12-02), the pin in `cmake/DependenciesSHAs.cmake`, and are re-synced with each GR4 bump:
 
 | File                            | Purpose                                                 |
 | ------------------------------- | ------------------------------------------------------- |
@@ -48,7 +48,8 @@ This file and the copies MUST NOT be changed without the author's express approv
   Recorded counter-example (2026-10-15): the end-to-end check of a blend between two pictures allows one step of 255 (`kBlendRoundingSteps`), as Mesa's llvmpipe in CI's image rounds alpha blending; exact composition would need a shader pass for a difference no one sees.
 - **Toolchains:** GCC 15 (libstdc++), Clang 22 (libc++), Emscripten.
   Before committing: build and test with GCC 15 and Emscripten, plus Clang and the browser suites where the change reaches them (toolchain order GCC 15, Clang, Emscripten, GCC 14).
-- **Commit message** of an application change: a short example in the input it reads (e.g. ` ```markdown `), then `### Changes`.
+- **Commit message** of an application change: a short example in the input it reads (e.g. ` ```markdown `), then plain bullets with only what neither `git --stat` nor the user docs say (no `### Changes` heading).
+  The title starts with its type, `feat:`, `fix:`, `refactor:`, `perf:`, `test:`, `ci:`, `style:` or `chore:`, with an optional scope such as `feat(core):` or `feat(demo):`.
 - **GR4's headers** to verify an API against are `_deps/gnuradio4-src/core/include/gnuradio-4.0/` and each module's `include/` in a build tree.
 
 ## 3 · Repository
