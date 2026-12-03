@@ -4,6 +4,7 @@
 #include <gr4-present/Manifest.hpp>
 #include <gr4-present/Navigation.hpp>
 #include <gr4-present/RegionGeometry.hpp>
+#include <gr4-present/Timeline.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,12 +17,6 @@
 #include <vector>
 
 namespace gr::present {
-
-/// 0 to 1 eased so that it starts and stops without a jerk; `t` outside 0..1 is held at the ends
-[[nodiscard]] constexpr float smoothstep(float t) noexcept {
-    t = std::clamp(t, 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
 
 /// a move between views: sections on one master interpolate the camera, unrelated scenes cross-fade, `transition:`
 /// overrides; a step within a section never transitions, as a reveal is not a move

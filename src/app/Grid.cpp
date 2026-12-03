@@ -3,6 +3,7 @@
 #include "Fonts.hpp"
 
 #include <gr4-present/Number.hpp>
+#include <gr4-present/Slice.hpp>
 
 #include <algorithm>
 #include <array>
@@ -12,8 +13,6 @@
 #include <numeric>
 #include <ranges>
 #include <utility>
-
-#include <gnuradio-4.0/TriggerMatcher.hpp> // trim
 
 namespace gr::present {
 
@@ -32,8 +31,6 @@ constexpr float kInBoxGutterShare = 0.03f; // of a master's box's shorter side, 
 // about 25 characters of prose; ems rather than pixels because the type is sized from the viewport diagonal
 constexpr float kMinCellEms           = 12.0f;
 constexpr float kSelfSizedHeightShare = 0.45f; // of the usable height: a self-sizing row must not swallow the slide
-
-using gr::trigger::detail::trim;
 
 [[nodiscard]] std::vector<std::string_view> cellsIn(std::string_view row) {
     std::vector<std::string_view> cells;

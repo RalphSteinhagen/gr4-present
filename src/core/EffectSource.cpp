@@ -1,8 +1,6 @@
 #include <gr4-present/EffectSource.hpp>
 #include <gr4-present/Slice.hpp>
 
-#include <gnuradio-4.0/TriggerMatcher.hpp> // trim
-
 #include <algorithm>
 #include <charconv>
 #include <format>
@@ -12,8 +10,6 @@
 namespace gr::present {
 
 namespace {
-
-using gr::trigger::detail::trim;
 
 constexpr std::array<std::string_view, 8> kUseNames{"transition", "background", "viewport", "overlay", "reveal", "camera", "pointer", "break"};
 static_assert(kUseNames.size() == static_cast<std::size_t>(EffectUse::pause) + 1UZ);

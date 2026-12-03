@@ -311,6 +311,10 @@ FilesToFetch filesToFetch(const Document& document, const Manifest& manifest, st
                 wantedEffect(block.field(key));
             }
         }
+        if (block.kind == BlockKind::directive && block.info == "animate") {
+            wanted(block.field("tracks"));
+            wanted(block.field("source"));
+        }
         if (block.kind == BlockKind::directive && block.info == "shader") {
             wantedEffect(block.field("effect"));
             wanted(block.field("fallback"));

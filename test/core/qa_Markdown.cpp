@@ -730,7 +730,30 @@ const suite<"Markdown"> markdownTests = [] {
         expect(parseMarkdown(":::left {font=hand}\nwords\n:::\n").warnings.empty()) << "a content box takes braces";
     };
 
-    // Ground truth: PowerPoint's "With Previous", as the author asked: one step, parts arrive their own way
+    "an `:::animate` left open ends at the next heading, which opens its slide"_test = [] {
+        const Document deck = parseMarkdown("# S\n\n:::animate\nmorph: a -> b\n# Next\n\nwords\n");
+        expect(eq(std::ranges::count_if(deck.blocks, [](const Block& block) { return block.kind == BlockKind::heading && block.level == 1; }), 2));
+    };
+    "`:::animate` configures the slide: its lines are fields in the order written, a line without a colon is reported, not shown"_test = [] {
+        const Document slide = parseMarkdown("# S\n\n:::animate\nmorph: dot-* -> bar-*\nstagger: bar-* 0.08 %% a note to the author\nloop wheels: rotate 360 1.2 infinite\nwheels turn\n:::\n\nwords\n");
+        expect(fatal(eq(slide.blocks.size(), 3UZ)));
+        const Block& animate = slide.blocks[1];
+        expect(animate.kind == BlockKind::directive and animate.info == "animate" and !isBox(animate));
+        expect(fatal(eq(animate.fields.size(), 3UZ)));
+        expect(animate.fields[0] == std::pair<std::string, std::string>{"morph", "dot-* -> bar-*"});
+        expect(animate.fields[1] == std::pair<std::string, std::string>{"stagger", "bar-* 0.08"}) << "the `%%` comment is gone";
+        expect(animate.fields[2].first == "loop wheels") << "the key keeps its id";
+        expect(animate.lines.empty()) << "the colon-less line is no text of the slide";
+        expect(fatal(eq(slide.warnings.size(), 1UZ)) and slide.warnings.front().starts_with("line 7:") and slide.warnings.front().contains("'wheels turn'")) << slide.warnings.front();
+    };
+
+    "a step rule's semicolons and commas reach the plan as written"_test = [] {
+        const Document slide = parseMarkdown(":::animate\nstep 2: stop a, b; start c\n:::\n");
+        expect(fatal(eq(slide.blocks.size(), 1UZ)) and fatal(eq(slide.blocks[0].fields.size(), 1UZ)));
+        expect(slide.blocks[0].fields[0] == std::pair<std::string, std::string>{"step 2", "stop a, b; start c"});
+    };
+
+    // Ground truth: PowerPoint's "With Previous": one step, parts arrive their own way
     "a step `with` the one before shares its number, and carries its own effect"_test = [] {
         const Document slide   = parseMarkdown("# S\n\n:::step {in=rise}\n\nclaim\n\n:::step {in=fade with dur=1}\n\nfigure\n\n:::step\n\nnext\n");
         const auto     blockOf = [&slide](std::string_view words) { return std::ranges::find_if(slide.blocks, [words](const Block& block) { return !block.spans.empty() && block.spans.front().text == words; }); };
