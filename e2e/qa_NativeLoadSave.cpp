@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
         expect(!std::ranges::equal(loaded, firstShown)) << "Ctrl+O changed nothing";
         expect(std::ranges::equal(loaded, launched)) << "the loaded deck differs from a launch of it";
         expect(between.size() > 10UZ) << "only " << between.size() << " frames were read during the load";
-        const auto changes     = between | std::views::transform([&](const Pixels& frame) { return gr::present::e2e::pixelsOutsideBlend(frame, loneMarkdown, launched); }) | std::ranges::to<std::vector<std::string>>();
+        const auto changes     = between | std::views::transform([&](const Pixels& frame) { return gr::present::e2e::pixelsOutsideBlend(frame, loneMarkdown, launched, gr::present::e2e::kBlendRoundingSteps); }) | std::ranges::to<std::vector<std::string>>();
         const auto firstChange = std::ranges::find_if(changes, [](const std::string& change) { return !change.empty(); });
         expect(firstChange == changes.end()) << "frames with a pixel outside the blend of the two pictures:" << std::ranges::count_if(changes, [](const std::string& change) { return !change.empty(); }) << "of" << changes.size() << "; the first, frame" << (firstChange - changes.begin()) << ":" << (firstChange == changes.end() ? std::string{} : *firstChange);
         expect(std::ranges::equal(folderLoaded, firstShown)) << "a folder without index.yml did not open its .md";

@@ -9,7 +9,7 @@ const kBuild = "@GR4_PRESENT_BUILD_ID@";
 const kViewerFiles = ["index.js", "index.wasm"]; // immutable within one build; the page itself is a navigation
 // kept from the start, as no fetch of a normal visit passes them through the worker: the page under its own name (a
 // visit is a navigation to the folder) and the worker itself; with them, "download viewer + deck" works offline
-const kPageFiles = ["index.html", "gr4-serviceworker.js", "manifest.webmanifest", "icon.png"];
+const kPageFiles = ["index.html", "gr4-serviceworker.js", "manifest.webmanifest", "icon.png", "od-splash.js", "app_logo.svg", "app_logo_dark.svg"];
 
 if (typeof window === "undefined") {
   // a viewer's caches are named after its scope: two viewers on one site (the full one at /, the minimal one at /minimal/)

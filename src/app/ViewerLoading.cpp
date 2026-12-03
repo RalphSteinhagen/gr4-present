@@ -1,5 +1,7 @@
 #include "Viewer.hpp"
 
+#include <SplashScreen.hpp>
+
 #include <gr4-present/DeckFiles.hpp>
 #include <gr4-present/EffectSource.hpp>
 #include <gr4-present/Number.hpp>
@@ -87,7 +89,7 @@ void reportFontChoices(Viewer& viewer, std::string_view viewId, const Document& 
 
 void advanceLoading(Viewer& viewer) {
     viewer.loader.advance(viewer.frameStart);
-    viewer.launch.setProgress(LoadStage::content, viewer.loader.progress());
+    gr::od::splash::report(viewer.loader.progress(), "loading content");
 
     switch (viewer.loader.state()) {
     case LoadState::failed:
@@ -95,14 +97,11 @@ void advanceLoading(Viewer& viewer) {
         viewer.fallback.reason     = std::string{viewer.loader.diagnostic()} + localNetworkHint(viewer.loader.baseUri());
         viewer.fallback.attempt    = viewer.loader.attempts();
         viewer.fallback.untilRetry = viewer.loader.untilRetry(viewer.frameStart);
-        viewer.launch.setProgress(LoadStage::content, 1.0f);
-        viewer.launch.setProgress(LoadStage::initialisation, 1.0f);
         return;
     case LoadState::ready: break;
     default: return;
     }
 
-    viewer.launch.setProgress(LoadStage::initialisation, 1.0f);
     if (!viewer.sections.empty()) {
         return;
     }
