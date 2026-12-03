@@ -98,6 +98,8 @@ set(GR4_PRESENT_APP_SOURCES
     Morph.cpp
     Morph.hpp
     StbImage.cpp
+    SvgAnimation.cpp
+    SvgAnimation.hpp
     SvgImage.cpp
     SvgImage.hpp
     SwipeNavigation.cpp
