@@ -127,6 +127,9 @@ struct DocumentView {
     /// draws a live region's widget into its box and says whether anything was drawn; if not, the outline stays
     using RegionLookup = std::function<bool(std::string_view, const RegionBoxes&)>;
 
+    /// a figure's text as an animation shows it
+    using DrawingLookup = std::function<std::string_view(std::string_view)>;
+
     /// the links a drawing carries, in fractions of it, so a click on what they wrap follows them
     using LinkLookup = std::function<std::span<const SvgLink>(std::string_view)>;
 
@@ -140,6 +143,7 @@ struct DocumentView {
     bool          arriving       = false;
     float         arrivedSeconds = -1.0f;
     ImageLookup   imageFor       = {};
+    DrawingLookup drawingFor     = {}; // a figure's text as an animation shows it; empty otherwise
     DataLookup    dataFor        = {};
     FormulaLookup formulaFor     = {};
     QrLookup      qrFor          = {};
@@ -171,8 +175,17 @@ struct DocumentView {
     const Texture*           layoutBackdrop = nullptr;
     std::string              layoutSource   = {}; // package reference `layoutBackdrop` was drawn from
     std::vector<std::string> layoutHidden   = {}; // ids of the elements it was drawn without
-    std::string              footerText     = {}; // the talk's title and author
-    std::string              footerNumber   = {}; // "7" or "7 / 41", empty when the deck asks for no numbering
+
+    struct BackdropLayer {
+        const Texture* texture = nullptr;
+        float          opacity = 1.0f;
+        Rectangle      area    = {.x = 0.0f, .y = 0.0f, .width = 1.0f, .height = 1.0f}; // the part of the master it covers, in fractions of it
+    };
+    std::vector<BackdropLayer> backdropLayers   = {}; // in place of `layoutBackdrop` when set, drawn in order
+    std::string                backdropDrawing  = {}; // the text the layers show while a page is exported; empty: the file's
+    std::pair<int, int>        backdropVertices = {}; // [first, second) of the backdrop's vertices in the last draw; a morph leaves them unfaded
+    std::string                footerText       = {}; // the talk's title and author
+    std::string                footerNumber     = {}; // "7" or "7 / 41", empty when the deck asks for no numbering
 
     /// area id -> package-relative resource, from the layout directive's unreserved keys
     std::vector<std::pair<std::string, std::string>> areaContent = {};

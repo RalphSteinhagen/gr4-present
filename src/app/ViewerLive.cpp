@@ -118,8 +118,7 @@ static void                                   requestDevicesOf(Viewer& viewer, s
         return drawFallback(viewer, *entry, box);
     }
     if (graph != viewer.live.graphs.end() && (!graph->second->problem().empty() || graph->second->stalled(viewer.frameStart))) {
-        if (graph->second->stalled(viewer.frameStart) && std::ranges::find(viewer.reportedClips, "stalled/" + std::string{id}) == viewer.reportedClips.end()) {
-            viewer.reportedClips.push_back("stalled/" + std::string{id});
+        if (graph->second->stalled(viewer.frameStart) && viewer.reportedClips.insert("stalled/" + std::string{id}).second) {
             viewer.diagnostics.report(DiagnosticKind::unknownLiveWidget, std::string{id}, "the graph stopped making progress; its recording is shown if it has one");
             buildSideMenu(viewer);
         }

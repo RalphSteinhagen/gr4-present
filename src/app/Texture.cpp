@@ -4,6 +4,7 @@
 
 #ifdef __EMSCRIPTEN__
 #include <GLES3/gl3.h>
+#include <cassert>
 #else
 #include <SDL3/SDL_opengl.h>
 #endif
@@ -36,6 +37,17 @@ Texture Texture::loadRgba(std::span<const unsigned char> pixels, int width, int 
     loaded.width  = static_cast<float>(width);
     loaded.height = static_cast<float>(height);
     return loaded;
+}
+
+void Texture::replaceRgba(std::span<const unsigned char> pixels, int wide, int tall) {
+    if (id == 0 || width != static_cast<float>(wide) || height != static_cast<float>(tall)) {
+        *this = loadRgba(pixels, wide, tall);
+        return;
+    }
+    assert(pixels.size() >= static_cast<std::size_t>(wide) * static_cast<std::size_t>(tall) * 4UZ);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(id));
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, wide, tall, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 }
 
 Texture Texture::load(std::span<const unsigned char> encoded) {

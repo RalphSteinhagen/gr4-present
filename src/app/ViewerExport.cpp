@@ -131,6 +131,7 @@ void tendExportDelivery(Viewer& viewer);
         viewer.transition       = Transition{};
         viewer.slides.stepSince.reset();
         viewer.slides.arrivedAt.reset();
+        viewer.slides.stepVisit = {}; // every step settled
         viewer.zoom.reset();
         walk.since = ImGui::GetTime();
     }
@@ -201,16 +202,18 @@ static void writeExport(Viewer& viewer) {
     }
     // formulas and drawings are outlined again as vectors; a master is outlined once per set of hidden elements
     std::map<std::string, std::optional<VectorDrawing>> drawings;
-    document.vectorFor = [&viewer, &drawings](const RecordedImage& image) -> const VectorDrawing* {
+    // the drawing as the slide showed it, else as its file is
+    const auto shownBytesOf = [&viewer](const RecordedImage& image) -> std::span<const std::uint8_t> { return image.drawing.empty() ? viewer.loader.figureBytes(image.source) : std::span{reinterpret_cast<const std::uint8_t*>(image.drawing.data()), image.drawing.size()}; };
+    document.vectorFor      = [shownBytesOf, &drawings](const RecordedImage& image) -> const VectorDrawing* {
         const bool          formula = image.kind == RecordedImageKind::formula && image.size > 0.0f;
         const bool          figure  = image.kind == RecordedImageKind::figure || image.kind == RecordedImageKind::master;
         const std::uint32_t colour  = image.tint | 0xFF000000U;
         if (!formula && !figure) {
             return nullptr;
         }
-        auto [cached, added] = drawings.try_emplace(formula ? std::format("formula {} {:08X} {}\n{}", image.size, colour, image.display, image.source) : "drawing\n" + drawingKey(image.source, image.hidden));
+        auto [cached, added] = drawings.try_emplace(formula ? std::format("formula {} {:08X} {}\n{}", image.size, colour, image.display, image.source) : "drawing\n" + drawingKey(image.source, image.hidden) + "\n" + image.drawing);
         if (added) {
-            auto outlined = formula ? outlineFormula(image.source, image.size, colour, image.display) : outlineSvg(viewer.loader.figureBytes(image.source), image.hidden);
+            auto outlined = formula ? outlineFormula(image.source, image.size, colour, image.display) : outlineSvg(shownBytesOf(image), image.hidden);
             if (outlined.has_value()) {
                 cached->second = std::move(*outlined);
             } else if (!formula) {
@@ -220,7 +223,7 @@ static void writeExport(Viewer& viewer) {
         return cached->second.has_value() ? &*cached->second : nullptr;
     };
     // a picture's pixels at its file's resolution, not the screen's; a QR code large enough for many pixels per module
-    document.pixelsFor = [&viewer](const RecordedImage& image) -> std::optional<RecordedPixels> {
+    document.pixelsFor = [&viewer, shownBytesOf](const RecordedImage& image) -> std::optional<RecordedPixels> {
         if (image.kind == RecordedImageKind::qrCode) {
             constexpr int kQrPixels = 1024;
             auto          code      = renderQr(image.source, kQrPixels);
@@ -230,7 +233,7 @@ static void writeExport(Viewer& viewer) {
         if ((image.kind == RecordedImageKind::figure || image.kind == RecordedImageKind::master) && isSvgReference(image.source)) {
             const float drawnWidth  = image.at.width / std::max(image.uv.width, 1e-3f);
             const auto  targetWidth = static_cast<std::uint32_t>(std::clamp(drawnWidth * kSvgOversampling, 1.0f, kSvgMostPixelsWide));
-            auto        raster      = rasteriseSvg(viewer.loader.figureBytes(image.source), targetWidth, image.hidden);
+            auto        raster      = rasteriseSvg(shownBytesOf(image), targetWidth, image.hidden);
             return raster.has_value() ? std::optional{RecordedPixels{.width = raster->width, .height = raster->height, .rgba = std::move(raster->rgba)}} : std::nullopt;
         }
         if (image.kind != RecordedImageKind::picture && image.kind != RecordedImageKind::figure) {
