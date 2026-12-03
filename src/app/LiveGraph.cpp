@@ -10,15 +10,15 @@
 #ifdef GR4_PRESENT_HAS_OPENDIGITIZER
 
 #include <Dashboard.hpp>
+#include <DashboardBlocks.hpp>
 #include <DashboardView.hpp>
 #include <FlowgraphPage.hpp>
 #include <LogHistory.hpp>
-#include <Setup.hpp>
 #include <StatusBarView.hpp>
 #include <ToolbarView.hpp>
 
 #include <common/LookAndFeel.hpp>
-#include <components/ColourManager.hpp>
+#include <components/SignalColours.hpp>
 
 #include <implot.h>
 
@@ -31,7 +31,6 @@
 
 #include <blocks/Arithmetic.hpp>
 #include <blocks/ImPlotSink.hpp>
-#include <blocks/TestSpectrumGenerator.hpp>
 
 // OpenDigitizer's FM radio, registered below: its RDS panel and, where GR4's sdr blocks are built, the dongle and its button
 #include <charts/RDSView.hpp>
@@ -79,12 +78,12 @@ namespace gr::present {
 /// the workflow's OpenDigitizer dashboard and its views: charts are ImGui windows named after the plots, docked in one
 /// place at a time, and a legend position that differs from the last draw takes a frame to settle
 struct LiveGraph::Running {
-    std::unique_ptr<DigitizerUi::Dashboard> dashboard;
-    DigitizerUi::DashboardView              view;
-    DigitizerUi::StatusBarView              statusBar;
-    DigitizerUi::ToolbarView                toolbar;
-    DigitizerUi::FlowgraphPage              graph{};
-    ImVec2                                  fittedTo{-1.0f, -1.0f}; // the pane size the graph was last fitted to
+    std::unique_ptr<gr::od::Dashboard> dashboard;
+    gr::od::DashboardView              view;
+    gr::od::StatusBarView              statusBar;
+    gr::od::ToolbarView                toolbar;
+    gr::od::FlowgraphPage              graph{};
+    ImVec2                             fittedTo{-1.0f, -1.0f}; // the pane size the graph was last fitted to
 };
 
 LiveGraph::LiveGraph(std::string_view workflow) { build(workflow); }
@@ -94,14 +93,10 @@ void LiveGraph::build(std::string_view workflow) {
     releaseDashboard(); // the old sinks must leave the registry before the new ones arrive under the same names
     try {
         auto running       = std::make_unique<Running>();
-        running->dashboard = DigitizerUi::Dashboard::create(nullptr, DigitizerUi::DashboardDescription::createEmpty("slide"));
-        if (!running->dashboard) {
-            _problem = "the dashboard could not be created";
-            return;
-        }
+        running->dashboard = std::make_unique<gr::od::Dashboard>(nullptr, gr::od::DashboardDescription::createEmpty("slide"));
 
         // `loadAndThen`, not `load`: the bytes came with the package; a null REST client suffices
-        DigitizerUi::Dashboard& dashboard = *running->dashboard;
+        gr::od::Dashboard& dashboard = *running->dashboard;
         dashboard.loadAndThen(std::string{workflow}, [&dashboard](gr::Graph&& graph) { dashboard.session.emplaceGraph(std::move(graph)); });
         running->graph.showEditorControls  = false; // set before the editor exists
         running->graph.showUiControlBlocks = false; // a workflow's controls are drawn in its toolbar, not as blocks
@@ -146,7 +141,7 @@ void LiveGraph::applyWantedState() {
         return;
     }
     using enum gr::lifecycle::State;
-    DigitizerUi::GraphSession& session = _running->dashboard->session;
+    gr::od::GraphSession&      session = _running->dashboard->session;
     const gr::lifecycle::State state   = session.state();
     if (_wanted && (state == IDLE || state == STOPPED)) {
         session.start();
@@ -157,7 +152,7 @@ void LiveGraph::applyWantedState() {
 
 void LiveGraph::pump(std::chrono::steady_clock::time_point now) {
     if (_running && _running->dashboard) {
-        _running->dashboard->handleMessages(); // once a frame, or nothing the scheduler says reaches the charts
+        _running->dashboard->session.receiveMessages(); // once a frame, or nothing the scheduler says reaches the charts
     }
     applyWantedState();
     if (!running()) {
@@ -167,7 +162,7 @@ void LiveGraph::pump(std::chrono::steady_clock::time_point now) {
     std::vector<std::size_t> sinkProgress;
     const auto&              graph = _running->dashboard->session.graph();
     for (const auto& block : graph.blocks()) {
-        if (const auto sink = opendigitizer::charts::SinkRegistry::instance().getSink(block->uniqueName())) {
+        if (const auto sink = gr::od::charts::SinkRegistry::instance().getSink(block->uniqueName())) {
             sinkProgress.push_back(sink->totalSampleCount());
         }
     }
@@ -188,7 +183,7 @@ std::vector<std::string> LiveGraph::charts() const {
         return names;
     }
     // the windows hold only the charts, named after the plot, not the block
-    for (const DigitizerUi::Dashboard::UIWindow& window : _running->dashboard->uiWindows) {
+    for (const gr::od::Dashboard::UIWindow& window : _running->dashboard->uiWindows) {
         if (window.window) {
             names.emplace_back(window.window->name);
         }
@@ -211,17 +206,17 @@ bool LiveGraph::draw(ChartLegend legend) {
     if (!_running || !_running->dashboard) {
         return false;
     }
-    using Position = DigitizerUi::DashboardStyle::LegendPosition;
+    using Position = gr::od::DashboardStyle::LegendPosition;
     constexpr std::array<Position, 5> kPositions{Position::Bottom, Position::Top, Position::Left, Position::Right, Position::None}; // in `ChartLegend`'s order
-    DigitizerUi::LookAndFeel::mutableInstance().dashboardStyle.legend = kPositions[static_cast<std::size_t>(legend)];
+    gr::od::LookAndFeel::mutableInstance().dashboardStyle.legend = kPositions[static_cast<std::size_t>(legend)];
 
     // one ID per graph, not per region, as OpenDigitizer asks: the view's dockspace is identified under it
     const ScopedPointerId perGraph{this};
-    drawnChartBodyPixels                                                 = chartBodyPixelsHere();
-    DigitizerUi::LookAndFeel::mutableInstance().chartStyle.labelFontSize = drawnChartBodyPixels;
-    DigitizerUi::LookAndFeel::mutableInstance().chartStyle.labelFont     = Fonts::instance().face;
+    drawnChartBodyPixels                                            = chartBodyPixelsHere();
+    gr::od::LookAndFeel::mutableInstance().chartStyle.labelFontSize = drawnChartBodyPixels;
+    gr::od::LookAndFeel::mutableInstance().chartStyle.labelFont     = Fonts::instance().face;
     const ScopedFont chartFont(drawnChartBodyPixels);
-    std::ignore = _running->view.draw(*_running->dashboard, DigitizerUi::DashboardView::Mode::View);
+    std::ignore = _running->view.draw(*_running->dashboard, gr::od::DashboardView::Mode::View);
     return true;
 }
 
@@ -232,13 +227,13 @@ void LiveGraph::restyle() {
 }
 
 void applyLiveGraphScheme(bool dark) {
-    DigitizerUi::LookAndFeel& look = DigitizerUi::LookAndFeel::mutableInstance();
-    look.style                     = dark ? DigitizerUi::LookAndFeel::Style::Dark : DigitizerUi::LookAndFeel::Style::Light;
+    gr::od::LookAndFeel& look = gr::od::LookAndFeel::mutableInstance();
+    look.style                = dark ? gr::od::LookAndFeel::Style::Dark : gr::od::LookAndFeel::Style::Light;
     // axes in the slide's text colour and the grid faint in it, as the deck's own plots draw them
-    const ImVec4 text          = ImGui::GetStyle().Colors[ImGuiCol_Text]; // set by `applyTheme` before this is called
-    look.chartStyle.axisColour = text;
-    look.chartStyle.gridColour = ImVec4{text.x, text.y, text.z, text.w * kGridAlpha};
-    opendigitizer::ColourManager::instance().setCurrentMode(dark ? opendigitizer::ColourManager::ColourMode::Dark : opendigitizer::ColourManager::ColourMode::Light);
+    const ImVec4 text                       = ImGui::GetStyle().Colors[ImGuiCol_Text]; // set by `applyTheme` before this is called
+    look.chartStyle.axisColour              = text;
+    look.chartStyle.gridColour              = ImVec4{text.x, text.y, text.z, text.w * kGridAlpha};
+    gr::od::SignalColours::instance().style = look.style;
 }
 
 void LiveGraph::drawToolbar() {
@@ -259,10 +254,10 @@ void LiveGraph::drawStatusBar() {
     _running->statusBar.draw(&_running->dashboard->session);
 }
 
-void captureLogFromStart() { std::ignore = DigitizerUi::logHistory(); }
+void captureLogFromStart() { std::ignore = gr::od::logHistory(); }
 
 void drawSessionStatusBar() {
-    static DigitizerUi::StatusBarView bar;
+    static gr::od::StatusBarView bar;
     bar.version = "gr4-present";
     const ScopedFont chartFont(chartBodyPixelsHere());
     bar.draw(nullptr);
@@ -344,9 +339,9 @@ void registerTheBlocksTheWorkflowsName() {
     gr::globalBlockRegistry().insert<gr::filter::IQDemodulator<float, gr::Resampling<1024U, 1U, false>>>("=gr::filter::IQDemodulator<float32, gr::Resampling<1024, 1, false>>");
     // OpenDigitizer's FM radio (its sample FMRadio.grc): the RDS panel and, where GR4's sdr blocks are built, the RTL-SDR
     // dongle and the button that opens the browser's USB chooser for it, as OpenDigitizer's own main() registers them
-    gr::registerBlock<opendigitizer::charts::RDSView>(gr::globalBlockRegistry());
+    gr::od::charts::registerChart<gr::od::charts::RDSView>(gr::globalBlockRegistry());
 #ifdef GR4_PRESENT_HAS_RTLSDR
-    gr::registerBlock<DigitizerUi::ImControlRTL2832Connect>(gr::globalBlockRegistry());
+    gr::od::registerWithIdPrefix<gr::od::ImControlRTL2832Connect>(gr::globalBlockRegistry(), gr::od::kDigitizerUiIdPrefix);
     gr::registerBlock<gr::blocks::sdr::RTL2832Source<std::complex<float>>, "">(gr::globalBlockRegistry());
 #endif
 }
@@ -373,25 +368,22 @@ void prepareLiveGraphs() {
         registerTheBlocksTheWorkflowsName();
 
         // OpenDigitizer's one setup call: ImPlot context, chart fonts (added to the atlas), chart blocks and plot sink
-        DigitizerUi::initialise(std::nullopt);
+        gr::od::initialise(std::nullopt);
 
         // the deck's series colours in both modes, so a live chart and a plot on another slide agree
-        auto&                      colours = opendigitizer::ColourManager::instance();
         std::vector<std::uint32_t> deck;
         for (const ImU32 colour : kSeriesColours) {
             deck.push_back(((colour & 0xFFU) << 16U) | (colour & 0xFF00U) | ((colour >> 16U) & 0xFFU)); // ImGui's ABGR to 0xRRGGBB
         }
-        colours.setPalette("gr4-present", deck);
-        colours.setModePalette(opendigitizer::ColourManager::ColourMode::Light, "gr4-present");
-        colours.setModePalette(opendigitizer::ColourManager::ColourMode::Dark, "gr4-present");
-        DigitizerUi::ChartStyle& chart = DigitizerUi::LookAndFeel::mutableInstance().chartStyle;
-        chart.plotBackground           = ImVec4{0.0f, 0.0f, 0.0f, 0.0f};
-        chart.lineWidth                = kSeriesWidthPixels;
-        chart.colourAxesBySignal       = false; // the series colours tell the signals apart; the axes stay the slide's text
-        chart.labelFont                = Fonts::instance().face;
+        gr::od::SignalColours::instance().palettes = {deck, deck};
+        gr::od::ChartStyle& chart                  = gr::od::LookAndFeel::mutableInstance().chartStyle;
+        chart.plotBackground                       = ImVec4{0.0f, 0.0f, 0.0f, 0.0f};
+        chart.lineWidth                            = kSeriesWidthPixels;
+        chart.colourAxesBySignal                   = false; // the series colours tell the signals apart; the axes stay the slide's text
+        chart.labelFont                            = Fonts::instance().face;
 
         // the slide is the background: no window, border or canvas behind the charts and the flow graph
-        DigitizerUi::LookAndFeel& look  = DigitizerUi::LookAndFeel::mutableInstance();
+        gr::od::LookAndFeel& look       = gr::od::LookAndFeel::mutableInstance();
         look.dashboardStyle.background  = false;
         look.flowgraph.canvasBackground = false;
         look.flowgraph.canvasGrid       = false;

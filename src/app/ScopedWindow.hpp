@@ -1,9 +1,7 @@
 #ifndef GR4_PRESENT_SCOPED_WINDOW_HPP
 #define GR4_PRESENT_SCOPED_WINDOW_HPP
 
-#include <utility> // c_resource.hpp uses std::forward without including it
-
-#include <c_resource.hpp>
+#include <stdex/c_resource.hpp>
 
 #include <imgui.h>
 
