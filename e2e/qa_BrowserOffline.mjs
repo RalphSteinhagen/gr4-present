@@ -98,7 +98,7 @@ await withViewer(
     const logsFrom = page.consoleLines.length;
     await page.evaluate("globalThis.gr4OldDocument = true");
     await page.command("Page.navigate", { url: never });
-    const reported = await page.waitFor("!globalThis.gr4OldDocument && !!document.getElementById('launch')?.classList.contains('done')", 120_000).catch(() => false);
+    const reported = await page.waitFor("!globalThis.gr4OldDocument && !!document.getElementById('od-splash')?.classList.contains('done')", 120_000).catch(() => false);
     const deadline = Date.now() + 30_000;
     while (reported && Date.now() < deadline && !page.consoleLines.slice(logsFrom).some((line) => line.includes("no presentation here"))) {
       await new Promise((resolve) => setTimeout(resolve, 100));

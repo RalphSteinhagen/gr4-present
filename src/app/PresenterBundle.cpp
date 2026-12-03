@@ -246,6 +246,7 @@ the second switch: serve.sh and serve.cmd rely on web standards only.
 
 WHAT IS HERE
   index.html, index.js, index.wasm                      the viewer
+  od-splash.js, app_logo.svg, app_logo_dark.svg        its launch screen, until the deck is shown
   gr4-serviceworker.js, manifest.webmanifest, icon.png  its page: the headers on a plain host, an offline copy, installable
   default/                                              the deck; the viewer opens it without any address parameter
   serve.cmd, serve.ps1                                  the small server for Windows (PowerShell, built in)

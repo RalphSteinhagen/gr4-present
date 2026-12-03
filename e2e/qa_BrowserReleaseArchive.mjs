@@ -44,6 +44,8 @@ try {
   const files = listed(folder).sort();
   const wanted = [
     "README.txt",
+    "app_logo.svg",
+    "app_logo_dark.svg",
     "default/index.yml",
     "default/talk.md",
     "gr4-serviceworker.js",
@@ -54,6 +56,7 @@ try {
     "launch-chromium.cmd",
     "launch-chromium.sh",
     "manifest.webmanifest",
+    "od-splash.js",
     "serve.cmd",
     "serve.ps1",
     "serve.sh",

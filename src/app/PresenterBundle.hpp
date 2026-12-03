@@ -25,7 +25,7 @@ struct PresenterBundle {
 };
 
 /// what the viewer fetches from its own folder for the bundle
-inline constexpr std::array<std::string_view, 6UZ> kSiteFiles{"index.html", "index.js", "index.wasm", "gr4-serviceworker.js", "manifest.webmanifest", "icon.png"};
+inline constexpr std::array<std::string_view, 9UZ> kSiteFiles{"index.html", "index.js", "index.wasm", "gr4-serviceworker.js", "manifest.webmanifest", "icon.png", "od-splash.js", "app_logo.svg", "app_logo_dark.svg"};
 
 [[nodiscard]] std::expected<std::vector<std::byte>, std::string> packPresenterBundle(std::string_view folder, const PresenterBundle& bundle);
 

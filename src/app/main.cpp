@@ -13,6 +13,8 @@
 #include <common/TouchHandler.hpp>
 #endif
 
+#include <SplashScreen.hpp>
+
 #include <gnuradio-4.0/Logger.hpp>
 
 #include <imgui.h>
@@ -160,17 +162,15 @@ void renderFrame(Viewer& viewer) {
         const ImU32          seenThrough = dimmed(IM_COL32_WHITE, opacity);
         ImGui::GetForegroundDrawList()->AddImage(viewer.frameBefore.id, viewport->Pos, corner, ImVec2{0.0f, 0.0f}, ImVec2{1.0f, 1.0f}, seenThrough);
     };
-    const ImVec2 splashLogo = viewer.logo.scaledToWidth(ImGui::GetMainViewport()->Size.x * kSplashLogoWidthFraction);
     if (!viewer.launchComplete) {
         advanceLoading(viewer);
-        viewer.launchComplete = viewer.launch.finished();
+        viewer.launchComplete = viewer.loader.state() == LoadState::ready || viewer.loader.state() == LoadState::failed;
         if (viewer.launchComplete) {
             viewer.launchFinishedAt = viewer.frameStart;
+            gr::od::splash::dismiss();
         }
         if (viewer.frameBefore.id != 0) {
             drawFrameBefore(1.0f);
-        } else {
-            viewer.launch.draw(viewer.logo.id, splashLogo, viewer.theme, 1.0f);
         }
     } else {
         advanceLoading(viewer);
@@ -203,15 +203,13 @@ void renderFrame(Viewer& viewer) {
             finishExportPage(viewer);
         }
         if (!viewer.exporting) {
-            // a deck blends in from the one it replaced, or at launch and after F5 fades in from the splash
-            const float sinceLoaded = std::chrono::duration<float>(viewer.frameStart - viewer.launchFinishedAt).count();
-            const float before      = LoadingScreen::fadeOpacity(sinceLoaded);
+            constexpr float kBlendSeconds = 1.0f; // the replaced deck's last frame, held while it fades
+            const float     sinceLoaded   = std::chrono::duration<float>(viewer.frameStart - viewer.launchFinishedAt).count();
+            const float     before        = std::clamp(1.0f - sinceLoaded / kBlendSeconds, 0.0f, 1.0f);
             if (viewer.frameBefore.id != 0 && before == 0.0f) {
                 viewer.frameBefore.release();
             } else if (viewer.frameBefore.id != 0) {
                 drawFrameBefore(before);
-            } else if (before > 0.0f) {
-                viewer.launch.draw(viewer.logo.id, splashLogo, viewer.theme, before);
             }
             viewer.menu.draw(viewer.theme, interfacePixelsPerPoint);
             viewer.diagnosticsPanel.draw(viewer.diagnostics, viewer.theme, interfacePixelsPerPoint);
@@ -388,9 +386,6 @@ int main(int argc, char** argv) {
 
     viewer.windowMode.window = viewer.window;
     viewer.windowMode.apply(viewer.options.windowMode());
-
-    // the runtime is already resident by the time main() runs; under Emscripten the shell page reports the download
-    viewer.launch.setProgress(LoadStage::application, 1.0f);
 
 #ifdef __EMSCRIPTEN__
     ImGui::GetIO().IniFilename = nullptr; // no filesystem to persist window layout to

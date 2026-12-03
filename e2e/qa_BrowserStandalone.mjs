@@ -104,7 +104,7 @@ try {
     execFileSync("tar", ["-xzf", join(downloads, archive), "-C", carried]);
     const folder = join(carried, archive.replace(/\.tar\.gz$/, ""));
     const names = existsSync(folder) ? readdirSync(folder).sort() : [];
-    const wanted = ["README.txt", "default", "gr4-serviceworker.js", "icon.png", "index.html", "index.js", "index.wasm", "launch-chromium.cmd", "launch-chromium.sh", "manifest.webmanifest", "serve.cmd", "serve.ps1", "serve.sh"];
+    const wanted = ["README.txt", "app_logo.svg", "app_logo_dark.svg", "default", "gr4-serviceworker.js", "icon.png", "index.html", "index.js", "index.wasm", "launch-chromium.cmd", "launch-chromium.sh", "manifest.webmanifest", "od-splash.js", "serve.cmd", "serve.ps1", "serve.sh"];
     expect(wanted.every((name) => names.includes(name)), `${archive} (${(size / 1e6).toFixed(1)} MB) unpacks to ${archive.replace(/\.tar\.gz$/, "")}/ holding ${names.join(", ")}`);
     if (names.length === 0) {
       return;
@@ -161,7 +161,7 @@ try {
       }
       expect(teal >= 1000, `its figure, unpacked from the archive, is drawn: ${teal} teal pixels`);
       if (failures.length > 0) {
-        console.error("carried page status: " + (await carriedPage.evaluate("(document.getElementById('status') || {}).textContent || ''")));
+        console.error("carried page status: " + (await carriedPage.evaluate("(document.querySelector('#od-splash .status') || {}).textContent || ''")));
         console.error("carried page console output:\n  " + carriedPage.consoleLines.slice(-40).join("\n  "));
       }
       await carriedPage.close();
@@ -171,7 +171,7 @@ try {
 
     // opened by double-click: no SharedArrayBuffer anywhere, so the page says what to start, and where else it runs
     const asFile = await openPage(browser, `file://${join(folder, "index.html")}`);
-    const status = await asFile.waitFor("((document.getElementById('status') || {}).textContent || '').startsWith('failed') && document.getElementById('status').textContent", 60_000).catch(() => "");
+    const status = await asFile.waitFor("((document.querySelector('#od-splash .status') || {}).textContent || '').startsWith('failed') && document.querySelector('#od-splash .status').textContent", 60_000).catch(() => "");
     expect(status.includes("serve.sh") && status.includes("launch-chromium.sh") && status.includes(server.origin), `as a file, the launch screen names the scripts and the site: ${JSON.stringify(status)}`);
     await asFile.close();
 
@@ -218,7 +218,7 @@ try {
       expect(await reached(`window.crossOriginIsolated === false && ${kWorkersLoaded}`, 60_000), "threads run, without isolation");
       expect(readFileSync(join(folder, "default.files"), "utf8").split("\n").includes("index.yml"), "the script listed the deck's files for the page");
       if (failures.length > 0) {
-        console.error("launched page status: " + (await page.evaluate("(document.getElementById('status') || {}).textContent || ''")));
+        console.error("launched page status: " + (await page.evaluate("(document.querySelector('#od-splash .status') || {}).textContent || ''")));
       }
     });
     await launched(["remote-deck.tar.gz"], async (page) => {

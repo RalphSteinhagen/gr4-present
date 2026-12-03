@@ -23,9 +23,9 @@ struct Box {
 using Pixels = std::vector<std::vector<std::uint32_t>>; // rows of 0xRRGGBB
 
 /// the pixels of `frame`, read while `before` turned into `after`, with a channel outside the range of its two values,
-/// widened by `kBlendRoundingSteps`: how many, the box they lie in (in `Pixels` cells) and one of them; empty when there
-/// are none. A pixel both pictures share keeps its value
-[[nodiscard]] std::string pixelsOutsideBlend(const Pixels& frame, const Pixels& before, const Pixels& after);
+/// widened by `steps`: how many, the box they lie in (in `Pixels` cells) and one of them; empty when there are none. A
+/// pixel both pictures share keeps its value
+[[nodiscard]] std::string pixelsOutsideBlend(const Pixels& frame, const Pixels& before, const Pixels& after, int steps);
 
 /// one step of 255: Mesa's llvmpipe in CI's Ubuntu image rounds `x * a + x * (1 - a)` to x - 1 for some greys
 inline constexpr int kBlendRoundingSteps = 1;

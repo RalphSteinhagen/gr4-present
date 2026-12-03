@@ -169,12 +169,12 @@ void Screen::chord(std::string_view held, std::string_view keysym) {
     std::this_thread::sleep_for(1500ms);
 }
 
-std::string pixelsOutsideBlend(const Pixels& frame, const Pixels& before, const Pixels& after) {
+std::string pixelsOutsideBlend(const Pixels& frame, const Pixels& before, const Pixels& after, int steps) {
     const auto channel = [](std::uint32_t pixel, int shift) { return static_cast<int>((pixel >> shift) & 0xFFU); };
     const auto outside = [&](std::uint32_t seen, std::uint32_t from, std::uint32_t to) {
         return std::ranges::any_of(std::array{0, 8, 16}, [&](int shift) {
-            const int low  = std::min(channel(from, shift), channel(to, shift)) - kBlendRoundingSteps;
-            const int high = std::max(channel(from, shift), channel(to, shift)) + kBlendRoundingSteps;
+            const int low  = std::min(channel(from, shift), channel(to, shift)) - steps;
+            const int high = std::max(channel(from, shift), channel(to, shift)) + steps;
             return channel(seen, shift) < low || channel(seen, shift) > high;
         });
     };

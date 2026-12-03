@@ -76,8 +76,6 @@ set(GR4_PRESENT_APP_SOURCES
     Grid.hpp
     Layout.cpp
     Layout.hpp
-    LoadingScreen.cpp
-    LoadingScreen.hpp
     MathRender.cpp
     MathRender.hpp
     NotesOverlay.cpp
@@ -147,6 +145,13 @@ add_executable(
   ${GR4_PRESENT_APP_SOURCES})
 
 target_include_directories(${target_name} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+# OpenDigitizer's launch screen, header-only and fetched in every flavour: the page's od-splash.js, fed from here
+if(NOT opendigitizer_SOURCE_DIR)
+  message(
+    FATAL_ERROR "opendigitizer_SOURCE_DIR is not set: the launch screen and the WASM size stamp come from OpenDigitizer"
+  )
+endif()
+target_include_directories(${target_name} SYSTEM PRIVATE ${opendigitizer_SOURCE_DIR}/src/ui/common)
 add_dependencies(${target_name} gr4-present-build-stamp)
 target_link_libraries(
   ${target_name}
@@ -251,6 +256,12 @@ if(EMSCRIPTEN)
     target_link_options(${target_name} PRIVATE "SHELL:-s INITIAL_MEMORY=64MB" "SHELL:-s MAXIMUM_MEMORY=4GB")
   endif()
   set_target_properties(${target_name} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shell.html OUTPUT_NAME index)
+  # od-splash.js counts the download against the page's od-wasm-bytes, as a compressing host sends no usable length;
+  # before the service worker's stamp, which names the build after the page
+  add_custom_command(
+    TARGET ${target_name} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DWASM=${EXECUTABLE_OUTPUT_PATH}/index.wasm -DHTML=${EXECUTABLE_OUTPUT_PATH}/index.html -P
+            ${opendigitizer_SOURCE_DIR}/src/ui/cmake/StampWasmSize.cmake)
   # gzip takes about 60 % off the WASM; devtools/serve.mjs sends these copies to a browser that accepts gzip
   find_program(GR4_PRESENT_GZIP gzip REQUIRED)
   add_custom_command(
@@ -265,13 +276,25 @@ if(EMSCRIPTEN)
     COMMAND
       ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/gr4-serviceworker.js
       -DPAGE=${EXECUTABLE_OUTPUT_PATH}/index.html -DGLUE=${EXECUTABLE_OUTPUT_PATH}/index.js
-      -DWASM=${EXECUTABLE_OUTPUT_PATH}/index.wasm -DTARGET=${EXECUTABLE_OUTPUT_PATH}/gr4-serviceworker.js -P
-      ${CMAKE_SOURCE_DIR}/cmake/StampServiceWorker.cmake
+      -DWASM=${EXECUTABLE_OUTPUT_PATH}/index.wasm -DSPLASH=${EXECUTABLE_OUTPUT_PATH}/od-splash.js
+      -DLOGO=${EXECUTABLE_OUTPUT_PATH}/app_logo.svg -DLOGO_DARK=${EXECUTABLE_OUTPUT_PATH}/app_logo_dark.svg
+      -DTARGET=${EXECUTABLE_OUTPUT_PATH}/gr4-serviceworker.js -P ${CMAKE_SOURCE_DIR}/cmake/StampServiceWorker.cmake
     COMMENT "stamp the service worker with the build id")
-  set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/gr4-serviceworker.js)
+  set_property(
+    TARGET ${target_name}
+    APPEND
+    PROPERTY LINK_DEPENDS
+             ${CMAKE_CURRENT_SOURCE_DIR}/gr4-serviceworker.js
+             ${opendigitizer_SOURCE_DIR}/src/ui/web/od-splash.js
+             ${CMAKE_CURRENT_SOURCE_DIR}/app_logo.svg
+             ${CMAKE_CURRENT_SOURCE_DIR}/app_logo_dark.svg)
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/manifest.webmanifest ${EXECUTABLE_OUTPUT_PATH}/manifest.webmanifest
                  COPYONLY)
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/icon.png ${EXECUTABLE_OUTPUT_PATH}/icon.png COPYONLY)
+  configure_file(${opendigitizer_SOURCE_DIR}/src/ui/web/od-splash.js ${EXECUTABLE_OUTPUT_PATH}/od-splash.js COPYONLY)
+  # the logo od-splash.js looks for beside the page, so it asks for nothing the site does not have
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/app_logo.svg ${EXECUTABLE_OUTPUT_PATH}/app_logo.svg COPYONLY)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/app_logo_dark.svg ${EXECUTABLE_OUTPUT_PATH}/app_logo_dark.svg COPYONLY)
 
   add_custom_target(
     serve-viewer
