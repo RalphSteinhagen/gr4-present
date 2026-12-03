@@ -60,7 +60,7 @@ until then the viewer keeps showing its built-in deck, and Load (`Ctrl+O`) opens
 
 ## Releases
 
-Every push to main and every version tag publishes the web viewer as two archives with one `SHA256SUMS`: `full`, with live GNU Radio 4 graphs (OpenDigitizer), every GR4 block and the PDF export, and `minimal`, the viewer alone (about 3 MB packed).
+Every push to main and every version tag publishes the web viewer as two archives with one `SHA256SUMS`; a merge to main that raises the version in `CMakeLists.txt` also tags it and releases `v<version>`: `full`, with live GNU Radio 4 graphs (OpenDigitizer), every GR4 block and the PDF export, and `minimal`, the viewer alone (about 3 MB packed).
 Main's build of both is also served: the full viewer at https://ralphsteinhagen.github.io/gr4-present/ and the minimal one at https://ralphsteinhagen.github.io/gr4-present/minimal/.
 `https://github.com/RalphSteinhagen/gr4-present/releases/download/<version>/gr4-present-web-<flavour>-<version>.tar.gz`, where `<version>` is a tag such as `v0.1.2` or `latest`, the rolling build of main;
 `releases/latest/download/…` is GitHub's own redirect to the newest tagged release instead.

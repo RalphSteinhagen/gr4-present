@@ -400,7 +400,8 @@ jobs:
           include-hidden-files: true
 
       # main's archives go to the rolling `latest` release under the version `latest`, so their addresses stay put; a
-      # tag's under its own name, which must be the version CMakeLists.txt carries
+      # tag's under its own name, which must be the version CMakeLists.txt carries; main whose version has no tag yet
+      # also builds that version's archives, which the release job tags and releases
       - name: Release archive
         if: github.event_name == 'push' || matrix.flavour == 'minimal' # a pull request's minimal archive feeds the consumer check
         shell: bash
@@ -416,8 +417,15 @@ jobs:
           else
             version=latest
           fi
-          GR4_PRESENT_BUILD="v$project, built from ${GITHUB_SHA::7} on $(date -u +%Y-%m-%d)" \
-            devtools/ci/web-archive.sh "cmake-build-$PRESET" "${{ matrix.flavour }}" "$version" release
+          export GR4_PRESENT_BUILD="v$project, built from ${GITHUB_SHA::7} on $(date -u +%Y-%m-%d)"
+          devtools/ci/web-archive.sh "cmake-build-$PRESET" "${{ matrix.flavour }}" "$version" release
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tagged=0
+            git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$project" > /dev/null || tagged=$?
+            if [[ $tagged == 2 ]]; then # 2: no such tag; any other failure builds nothing extra
+              devtools/ci/web-archive.sh "cmake-build-$PRESET" "${{ matrix.flavour }}" "v$project" release
+            fi
+          fi
 
       - name: Keep the release archive
         if: github.event_name == 'push' || matrix.flavour == 'minimal' # a pull request's minimal archive feeds the consumer check
@@ -517,7 +525,8 @@ jobs:
           artifact_name: github-pages-${{ github.run_attempt }}
 
   # Both web flavours as downloadable archives with one SHA256SUMS: a tag's onto its own GitHub release, main's onto the
-  # rolling `latest` pre-release, whose tag follows main. The only job that may write releases and tags.
+  # rolling `latest` pre-release, whose tag follows main, and main's onto a new `v<version>` release when CMakeLists.txt
+  # carries a version not tagged yet. The only job that may write releases and tags.
   # another repository's site as the deck-site action makes it, from this run's minimal archive: in a sub-folder of the
   # site, naming no site of this repository, and opening its deck from there in a real browser
   consumer:
@@ -536,7 +545,7 @@ jobs:
       - name: Build the site, then open its deck
         shell: bash
         run: |
-          archive=$(ls archive/gr4-present-web-minimal-*.tar.gz)
+          archive=$(ls archive/gr4-present-web-minimal-*.tar.gz | head -n 1)
           version=${archive#archive/gr4-present-web-minimal-}
           (cd archive && sha256sum "$(basename "$archive")" > SHA256SUMS)
           GR4_PRESENT_ARCHIVE=$archive GR4_PRESENT_SUMS=archive/SHA256SUMS .github/actions/deck-site/deck-site.sh \
@@ -564,20 +573,36 @@ jobs:
           path: release
           merge-multiple: true
 
+      # one folder per release, each with its own SHA256SUMS: `latest`, and the version a tag or main's new version names
       - name: Checksums
-        working-directory: release
+        id: sets
         run: |
-          ls -l
-          sha256sum -- *.tar.gz > SHA256SUMS
-          cat SHA256SUMS
+          ls -l release
+          for archive in release/*.tar.gz; do
+            name=$(basename "$archive" .tar.gz)
+            version=${name#gr4-present-web-*-}
+            mkdir -p "sets/$version" && mv "$archive" "sets/$version/"
+          done
+          for set in sets/*; do (cd "$set" && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS); done
+          versioned=$(find sets -mindepth 1 -maxdepth 1 -name 'v*' -printf '%f\n' | head -n 1)
+          echo "versioned=$versioned" >> "$GITHUB_OUTPUT"
 
       - name: Tag release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.sets.outputs.versioned != ''
+        env:
+          VERSION: ${{ steps.sets.outputs.versioned }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" release/* --clobber
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if gh api "repos/$GH_REPO/git/ref/tags/$VERSION" > /dev/null 2>&1; then
+              echo "::notice::$VERSION is tagged already; its release stays as it is"
+              exit 0
+            fi
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA" > /dev/null
+          fi
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            gh release upload "$VERSION" "sets/$VERSION"/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "gr4-present $GITHUB_REF_NAME" \
+            gh release create "$VERSION" "sets/$VERSION"/* --verify-tag --title "gr4-present $VERSION" \
               --notes "The web viewer, full (live GNU Radio 4 and OpenDigitizer) and minimal, to present offline or beside a deck: see README.md, 'Releases'."
           fi
 
@@ -596,7 +621,7 @@ jobs:
           else
             gh release create latest --prerelease --title "latest (main)" --notes "$notes"
           fi
-          gh release upload latest release/* --clobber
+          gh release upload latest sets/latest/* --clobber
           gh release view latest --json assets --jq '.assets[].name' | while read -r asset; do
-            [[ -f "release/$asset" ]] || gh release delete-asset latest "$asset" --yes
+            [[ -f "sets/latest/$asset" ]] || gh release delete-asset latest "$asset" --yes
           done
