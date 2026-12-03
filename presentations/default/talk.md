@@ -355,7 +355,7 @@ grid: [(syntax, 0.48), (content)]
 ```markdown
 Visible from the start.
 
-:::step {in=fade}     %% or rise, wipe, grow
+:::step {in=fade}     %% or rise, wipe, grow, morph
 Fades in.
 
 :::step {in=rise from=left}
@@ -935,6 +935,44 @@ IEEE's rule, so the number here is the number on the References slide. A label n
 rather than disappearing quietly.
 :::
 
+# SVG-based Animations<br>the Lines of an `:::animate` Block {#svg-animate}
+
+:::layout
+grid: [(syntax, 0.56), (content)]
+:::
+
+:::syntax {size=78%}
+```markdown
+:::animate
+source: figures/x.svg   %% a figure; else the master
+morph: dot-* -> bar-* start=3 mode=rotational
+tween car: move 400 0 dur=1.2 ease=out(3)
+tween dot-*: opacity 0 -> 1 delay=0.2 step=1
+along marker: track rotate=auto dur=3
+draw curve: dur=3 ease=linear
+stagger: dot-* 0.08 from=800,450
+loop wheels: rotate -360 0.9 on=wheel-*
+loop trees: scroll -1600 6
+step 1: pause wheels, trees; seek x 2
+track amplitude: 0 0, 2 30 ease=smooth repeat
+loop wave: wave 180 140 @amplitude
+parallax trees-far: 0.3
+tracks: figures/x.anim  %% more lines, the same schema
+:::
+```
+:::
+
+Every line names elements of the drawing by `id`, globs allowed, in the drawing's own units.
+`ease=` is `linear`, `smooth`, `in`, `out`, `in-out(p)`, `cubic-bezier(…)`, `spring(k,d)` or `steps(n)`.
+A `loop` is `rotate`, `move`, `scale`, `opacity`, `scroll`, `rock`, `jitter`, `pulse`, `twinkle`, `rings` or `wave`, and runs on through steps until a `step` rule stops it.
+
+:::notes
+A tween's `from` is the value at its step's entry; stepping back or jumping shows each step's end, loops running.
+The next slides show each kind of line in use: a circle that becomes a square, a heart and FAIR's logo; the summary
+clips of beam instrumentation, from wave fronts and sound ranging to a button pickup, a linac, a beam's ring-down, radar
+and the beam's noise; and a car with loops and a camera move with parallax.
+:::
+
 # SVG-based Animations<br>a Camera over one large Drawing, framed Piece by Piece {#injector}
 
 :::layout
@@ -977,6 +1015,243 @@ The experiment lies beneath the ring, turned a quarter; `rotate: 90` turns the c
 :::notes
 Easing is smoothstep, so a move neither starts nor stops abruptly, and the turn rides the same easing as the move.
 The same camera works over a photograph, next.
+:::
+
+# SVG-based Animations<br>one Shape, four Steps {#svg-chain}
+
+:::layout
+source: figures/anim-chain.svg
+:::
+
+:::animate
+morph: mark-circle -> mark-square
+morph: mark-square -> mark-heart
+morph: mark-heart -> mark-logo
+:::
+
+:::step {in=morph dur=1 after=1.5}
+
+:::step {in=morph dur=1 after=1.5}
+
+:::step {in=morph dur=1 after=1.5}
+
+:::notes
+One drawing holds a circle, a square on step 1, a heart on step 2 and the FAIR logo on step 3 (`data-step`); each
+`morph:` line pairs a shape with the next, and each step morphs into the next 1.5 s after the one before, its
+outline resampled and matched, its colour mixed in linear light. A square into a heart starts its outline where its
+points travel least; the heart becomes FAIR's orange arc, and the letters, the dot and the second arc, which have no
+partner, fade in. The logo's own paths, their colours written on each path, share the shapes' view box, so every
+morph is between outlines of one drawing size.
+:::
+
+# SVG-based Animations<br>X-ray Diffraction: Bragg's Law {#clip-01}
+
+:::layout
+source: figures/clip-01-waves.svg
+:::
+
+:::animate
+tracks: figures/clip-01-waves.anim
+:::
+
+:::notes
+Station 1, after the summary clips: 1887, the waves are real. Hertz's dipole sends Maxwell's wave across the board;
+then the same wave, ten billion times shorter, meets a crystal (1912–13). Two planes reflect it; the lower
+reflection lags by $2d\sin\theta$. Out of step the two cancel, and as the angle sweeps into step they add to twice the
+height: $2d\sin\theta = n\lambda$. The bright spot on the film becomes Laue's photograph.
+:::
+
+# SVG-based Animations<br>How to find your Dragon {#clip-02}
+
+:::layout
+source: figures/clip-02-sound-ranging.svg
+:::
+
+:::animate
+tracks: figures/clip-02-sound-ranging.anim
+:::
+
+:::notes
+Station 2, after the summary clips: sound ranging, 1916. Laue's disc becomes the dragon, the four lattice planes become
+four microphones behind the front. Each report reaches each microphone a little later the farther it is; rifles and
+near bursts crack among them. Tucker's hot-wire microphone answers only to the dragon's slow report, a band from 2 to
+15 Hz, so the filtered channels show just the reports; their time differences give three hyperbolae that cross at
+the dragon.
+:::
+
+# SVG-based Animations<br>RF Σ-Δ-Hybrid Beam Position Detection {#clip-03}
+
+:::layout
+source: figures/clip-03-bpm.svg
+:::
+
+:::animate
+tracks: figures/clip-03-bpm.anim
+:::
+
+:::notes
+Station 3, after the summary clips: the dragon becomes the bunch, the four microphones become the buttons of a pickup
+on a short stretch of pipe. The bunch passes every half second carrying its own field: in a smooth pipe a fast bunch's
+field is a thin disc (about the bunch length over $\gamma$), its lines ending on the wall as the image charge that
+travels with it; nothing is radiated. Each button collects the lines that end on it, the nearer the more, so as the
+disc crosses the buttons each channel gives a pulse (rise and fall: the button sees the charge arrive and leave) that
+swells and shrinks as the beam drifts. The field lines drawn carry equal flux, so their count on a button is its
+amplitude. From the amplitudes, $x \propto (R - L)/(R + L)$ and $y \propto (T - B)/(T + B)$: one measurement per
+passage, drawn below the channels against time; the end-on inset shows the beam and the cross following it. A slow
+beam spreads its field along the pipe, and the pulses widen.
+:::
+
+# SVG-based Animations<br>ToF: Time of Flight {#clip-04}
+
+:::layout
+source: figures/clip-04-speed.svg
+:::
+
+:::animate
+tracks: figures/clip-04-speed.anim
+:::
+
+:::notes
+Station 4, after the summary clips: the pickup's cross-section turns into a pipe seen in perspective, the four
+electrodes into four pickups along it. A bunch at a constant speed passes them one after another; with the pickups
+equally spaced, the pulses arrive at equal intervals, and the speed is $v = L/\Delta t$.
+:::
+
+# SVG-based Animations<br>ToF → Energy at low β {#clip-04b}
+
+:::layout
+source: figures/clip-04-linac.svg
+:::
+
+:::animate
+tracks: figures/clip-04-linac.anim
+:::
+
+:::notes
+The same pipe, now with drift tubes: alternate tubes hang on opposite poles of one radio-frequency supply, and the
+voltage flips while the bunch is shielded inside a tube, so every gap it crosses pushes it on. Ising proposed it in
+1924, Widerøe built the first in 1928, Alvarez made the tubes part of one resonant cavity. Faster after every gap, the
+bunch reaches the equally spaced pickups at shrinking intervals: $v = L/\Delta t$ and $E = \tfrac{1}{2} m v^2$.
+:::
+
+# SVG-based Animations<br>HV kick or RF chirp it, and hear it ring {#clip-05}
+
+:::layout
+source: figures/clip-05-btf.svg
+:::
+
+:::animate
+tracks: figures/clip-05-btf.anim
+:::
+
+:::notes
+Station 5, after the summary clips: the straight pipe bows into a stretch of a ring, a kicker with a known drive sits on
+it; one kick and the beam rings at its tune, the wiggle travelling along the train; then a sweep of the drive, and the
+ratio of each pickup's response to the drive, $|H(f)|$, builds up in the spectrum column and peaks at the tune.
+:::
+
+# SVG-based Animations<br>Radar: Pulse and Chirp Echo Ranging {#clip-06}
+
+:::layout
+source: figures/clip-06-radar.svg
+:::
+
+:::animate
+tracks: figures/clip-06-radar.anim
+:::
+
+:::notes
+Station 6, after the summary clips: the machine fades, its pickups become receiving antennas and the kicker the
+transmitter; the beam becomes a dragon over the place where it stood in 1916. A short pulse goes out, its echo
+reaches each antenna after the transmitter's leg plus its own; then a long chirp, buried in noise at the antennas,
+which the matched filter compresses back into a sharp peak. One range ellipse and 1916's hyperbolae meet at the
+same place.
+:::
+
+# SVG-based Animations<br>Schottky Noise Spectra {#clip-07}
+
+:::layout
+source: figures/clip-07-schottky.svg
+:::
+
+:::animate
+tracks: figures/clip-07-schottky.anim
+:::
+
+:::notes
+Station 7, after the summary clips: the antennas fold onto a storage ring as pickups, the dragon becomes a bunch
+that spreads round the ring into a coasting beam; each particle circles at its own revolution frequency, set by its
+momentum. Each pickup hears the particles pass as noise; the spectrum shows a band at every harmonic of the
+revolution frequency, $n$ times wider at the $n$-th, since $\Delta f / f = \eta \, \Delta p / p$.
+:::
+
+# SVG-based Animations<br>Stochastic Cooling {#clip-08}
+
+:::layout
+source: figures/clip-08-cooling.svg
+:::
+
+:::animate
+tracks: figures/clip-08-cooling.anim
+:::
+
+:::notes
+Station 8, after the summary clips: stochastic cooling. Pickup 1 hears the beam's noise, an amplifier sends it across
+the ring, so the signal arrives at the kicker before the particles do, and the kicker nudges each particle towards
+the nominal momentum. The beam's spread across the pipe shrinks, the particles' speeds draw together, and the Schottky
+bands narrow and grow taller, their area kept.
+:::
+
+# SVG-based Animations<br>a Car drives in, the Trees pass by {#svg-car}
+
+:::layout
+source: figures/anim-car.svg
+:::
+
+:::animate
+tween car: move 900 0 -> 0 0 dur=3 ease=out(3)
+loop wheels: rotate -360 0.9 on=wheel-*
+loop body: rock 1.2 0.7 on=car-body
+loop trees-far: scroll -1600 16
+loop trees-near: scroll -1600 6
+step 1: pause wheels, body, trees-far, trees-near
+:::
+
+`loop` keeps a motion running across steps: wheels turn, the body rocks, two rows of trees scroll at two speeds.
+
+:::step
+
+`step 1: pause …` holds every loop where it stands.
+
+:::notes
+The car's move is a `tween` from 900 to its place; the loops start at the slide's arrival and run on through any step
+that has no rule for them. A scrolled layer is drawn twice, one width apart, so its edge never shows. `stop` would
+return a loop to its rest pose; `pause` keeps it where it is, and `resume` goes on from there.
+:::
+
+# SVG-based Animations<br>the Camera moves in, the Trees move by their Distance {#svg-car-close}
+
+:::layout
+source: figures/anim-car.svg
+anchor: car-close
+duration: 2.5
+:::
+
+:::animate
+loop wheels: rotate -360 0.9 on=wheel-*
+loop body: rock 1.2 0.7 on=car-body
+loop trees-far: scroll -1600 16
+loop trees-near: scroll -1600 6
+parallax trees-far: 0.3
+parallax trees-near: 0.65
+:::
+
+`parallax` says how far a layer moves with the camera: 1 with the drawing, less as if further away.
+
+:::notes
+One drawing, two frames of it: the camera moves from the whole road to the car. The road and the car move with the
+drawing; the near trees keep back a third of the move and the far ones more than two thirds, so they seem to lie
+behind each other.
 :::
 
 # Photograph as a Stage<br>Where is Wally? {#search-slide}
