@@ -26,7 +26,7 @@ namespace {
 constexpr std::string_view     kPage = "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta name=\"gr4-site\" content=\"\" />\n    <script src=\"gr4-serviceworker.js\"></script>\n  </head>\n</html>\n";
 constexpr std::string_view     kSite = "https://example.org/talks";
 constexpr std::string_view     kWasm = "wasm bytes, as served";
-const std::vector<PackageFile> kStagedSite{{.path = "index.html", .bytes = bytesOf(kPage)}, {.path = "index.js", .bytes = bytesOf("var Module;")}, {.path = "index.wasm", .bytes = bytesOf(kWasm)}, {.path = "gr4-serviceworker.js", .bytes = bytesOf("self.addEventListener('fetch', () => {});")}, {.path = "manifest.webmanifest", .bytes = bytesOf("{}")}, {.path = "icon.png", .bytes = bytesOf("PNG")}};
+const std::vector<PackageFile> kStagedSite{{.path = "index.html", .bytes = bytesOf(kPage)}, {.path = "index.js", .bytes = bytesOf("var Module;")}, {.path = "index.wasm", .bytes = bytesOf(kWasm)}, {.path = "gr4-serviceworker.js", .bytes = bytesOf("self.addEventListener('fetch', () => {});")}, {.path = "manifest.webmanifest", .bytes = bytesOf("{}")}, {.path = "icon.png", .bytes = bytesOf("PNG")}, {.path = "od-splash.js", .bytes = bytesOf("window.odSplash = {};")}, {.path = "app_logo.svg", .bytes = bytesOf("<svg/>")}, {.path = "app_logo_dark.svg", .bytes = bytesOf("<svg/>")}};
 const std::vector<PackageFile> kDeck{{.path = "index.yml", .bytes = bytesOf("format: gr4-presentation/1\nentry: talk.md\n")}, {.path = "talk.md", .bytes = bytesOf("# hello\n")}, {.path = "figures/a.svg", .bytes = bytesOf("<svg/>")}};
 
 [[nodiscard]] const gr::compression::TarEntry* entryNamed(const UnpackedDeck& deck, std::string_view path) {
@@ -44,10 +44,10 @@ const suite<"PresenterBundle"> presenterBundleTests = [] {
         expect(fatal(unpacked.has_value())) << (unpacked ? std::string{} : unpacked.error());
         expect(eq(unpacked->base, std::string{"gr4-present-tour/default"})) << "the deck is where the page looks without an address";
         const auto paths = unpacked->files | std::views::transform(&gr::compression::TarEntry::path) | std::ranges::to<std::vector<std::string>>();
-        for (const std::string_view wanted : {"gr4-present-tour/index.html", "gr4-present-tour/index.js", "gr4-present-tour/index.wasm", "gr4-present-tour/gr4-serviceworker.js", "gr4-present-tour/manifest.webmanifest", "gr4-present-tour/icon.png", "gr4-present-tour/default/index.yml", "gr4-present-tour/default/talk.md", "gr4-present-tour/default/figures/a.svg", "gr4-present-tour/serve.sh", "gr4-present-tour/serve.cmd", "gr4-present-tour/serve.ps1", "gr4-present-tour/launch-chromium.sh", "gr4-present-tour/launch-chromium.cmd", "gr4-present-tour/README.txt"}) {
+        for (const std::string_view wanted : {"gr4-present-tour/index.html", "gr4-present-tour/index.js", "gr4-present-tour/index.wasm", "gr4-present-tour/gr4-serviceworker.js", "gr4-present-tour/manifest.webmanifest", "gr4-present-tour/icon.png", "gr4-present-tour/od-splash.js", "gr4-present-tour/app_logo.svg", "gr4-present-tour/app_logo_dark.svg", "gr4-present-tour/default/index.yml", "gr4-present-tour/default/talk.md", "gr4-present-tour/default/figures/a.svg", "gr4-present-tour/serve.sh", "gr4-present-tour/serve.cmd", "gr4-present-tour/serve.ps1", "gr4-present-tour/launch-chromium.sh", "gr4-present-tour/launch-chromium.cmd", "gr4-present-tour/README.txt"}) {
             expect(std::ranges::contains(paths, wanted)) << wanted << "is missing";
         }
-        expect(eq(paths.size(), 15UZ));
+        expect(eq(paths.size(), 18UZ));
         const auto wasm = entryNamed(*unpacked, "gr4-present-tour/index.wasm");
         expect(fatal(wasm != nullptr));
         expect(eq(textOf(wasm->bytes), std::string{kWasm})) << "a site file travels byte for byte";

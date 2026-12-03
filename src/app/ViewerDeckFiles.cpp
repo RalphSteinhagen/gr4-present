@@ -564,8 +564,6 @@ void beginLoading(Viewer& viewer, std::string_view base, DeckOpening opening) {
     viewer.reportedClips.clear();
     viewer.loader.diagnostics = Diagnostics{};
 
-    viewer.launch = LoadingScreen{};
-    viewer.launch.setProgress(LoadStage::application, 1.0f);
     viewer.launchComplete = false;
     viewer.loader.begin(base, viewer.frameStart);
 }

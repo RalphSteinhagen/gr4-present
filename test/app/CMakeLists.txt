@@ -248,12 +248,6 @@ target_include_directories(gr4-present-app-under-test PUBLIC ${_app_generated_di
 add_dependencies(gr4-present-app-under-test gr4-present-build-stamp)
 target_link_libraries(gr4-present-app-under-test PUBLIC gr4-present-test-support gr4-present-core gr4-present-options
                                                         gr4-present-recording)
-add_executable(qa_LaunchScreen qa_LaunchScreen.cpp)
-target_link_libraries(qa_LaunchScreen PRIVATE ut gr4-present-app-under-test)
-add_test(NAME qa_LaunchScreen COMMAND qa_LaunchScreen)
-# renders offscreen through SDL's "offscreen" video driver, so no display server is needed
-set_tests_properties(qa_LaunchScreen PROPERTIES LABELS "gui" TIMEOUT 120)
-
 # every effect file draws what the one transition shader drew before effects became files, side by side on one GL
 add_executable(qa_EffectTransitions qa_EffectTransitions.cpp ${_app_source_dir}/EffectRenderer.cpp)
 target_compile_definitions(qa_EffectTransitions PRIVATE GR4_PRESENT_SOURCE_DIRECTORY="${CMAKE_SOURCE_DIR}")
@@ -299,8 +293,7 @@ set_tests_properties(qa_MainScreen PROPERTIES LABELS "gui" TIMEOUT 120)
 # the targets that compile the viewer's own sources record what a slide draws
 foreach(
   _viewer_test IN
-  ITEMS qa_LaunchScreen
-        qa_Fonts
+  ITEMS qa_Fonts
         qa_DocumentView
         qa_MainScreen
         qa_MathRender

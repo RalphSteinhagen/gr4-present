@@ -9,7 +9,6 @@
 #include "FormulaCache.hpp"
 #include "Grid.hpp"
 #include "LiveGraph.hpp"
-#include "LoadingScreen.hpp"
 #include "NotesOverlay.hpp"
 #include "QrCode.hpp"
 #include "RasterCamera.hpp"
@@ -134,9 +133,8 @@ struct Viewer {
     Theme                                 theme;
     std::string                           forcedScheme; // `light` or `dark` from the address, the command line or the menu's "dark colours"; empty follows the system
     Texture                               logo;
-    LoadingScreen                         launch;
     bool                                  launchComplete = false;
-    std::chrono::steady_clock::time_point launchFinishedAt{}; // the deck blends in from `frameBefore`, else the splash, after it
+    std::chrono::steady_clock::time_point launchFinishedAt{}; // a replacing deck blends in from `frameBefore` after it
     Texture                               frameBefore;        // the replaced deck's last frame: held while the next one loads, then blended out
 
     LaunchOptions      options;
@@ -278,10 +276,9 @@ struct SectionVisual {
     [[nodiscard]] Rectangle cameraFrame() const noexcept { return image.empty() ? frame : region; }
 };
 
-inline constexpr float  kSplashLogoWidthFraction = 0.20f;  // of the viewport width
-inline constexpr float  kDragThresholdSquared    = 25.0f;  // px^2: a press that moved less than this is a click, not a drag
-inline constexpr float  kCompactPresenterSide    = 600.0f; // CSS px: a screen whose shorter side is below this is a phone
-inline constexpr double kInfoFadeSeconds         = 0.3;
+inline constexpr float  kDragThresholdSquared = 25.0f;  // px^2: a press that moved less than this is a click, not a drag
+inline constexpr float  kCompactPresenterSide = 600.0f; // CSS px: a screen whose shorter side is below this is a phone
+inline constexpr double kInfoFadeSeconds      = 0.3;
 
 #ifdef __EMSCRIPTEN__
 // the page's JavaScript: defined with EM_JS beside its first user, called from the others
