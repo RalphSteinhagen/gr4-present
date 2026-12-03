@@ -1,8 +1,8 @@
 #include "Viewer.hpp"
 
+#include <gr4-present/Noinline.hpp>
 #include <gr4-present/Number.hpp>
-
-#include <gnuradio-4.0/TriggerMatcher.hpp> // trim
+#include <gr4-present/Slice.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -39,7 +39,7 @@ static void                             transformDrawn(ImDrawList& list, int fro
     bool                     inside = false;
     bool                     code   = false;
     for (const std::string& line : lines) {
-        const std::string_view body = gr::trigger::detail::trim(line);
+        const std::string_view body = trim(line);
         if (!inside && body.starts_with(":::aside")) {
             inside = true;
             continue;
@@ -278,10 +278,395 @@ float aspectOf(std::string_view text) {
     return !width || !height || *width <= 0.0f || *height <= 0.0f ? 0.0f : *width / *height;
 }
 
+[[nodiscard]] static bool isAnimateBlock(const Block& block) { return block.kind == BlockKind::directive && block.info == "animate"; }
+
+/// empty where the deck has no such file
+[[nodiscard]] static std::string_view figureTextOf(const Viewer& viewer, std::string_view source) {
+    const std::span<const std::uint8_t> bytes = viewer.figures.bytesFor(source);
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+/// what ambient input one frame's drawing reads, taken where the frame starts
+struct FrameInput {
+    double time  = 0.0;
+    int    frame = 0;
+    ImVec2 viewport{};
+};
+
+struct RasterSize {
+    std::uint32_t width  = 0U;
+    std::uint32_t height = 0U;
+
+    [[nodiscard]] bool empty() const noexcept { return width == 0U || height == 0U; }
+};
+/// the view's width, or for a drawing far larger than the view, one the camera moves into, its own size; neither side
+/// beyond the limit, the aspect kept; empty where the drawing or the view has no size
+[[nodiscard]] static RasterSize rasterSizeOf(const Layout& layout, float viewWidth) {
+    constexpr float kOwnSizeBeyondView = 1.25f;
+    if (!(layout.width > 0.0f && layout.height > 0.0f && std::isfinite(layout.width) && std::isfinite(layout.height) && viewWidth > 0.0f && std::isfinite(viewWidth))) [[unlikely]] {
+        return {};
+    }
+    const float width  = layout.width > viewWidth * kOwnSizeBeyondView ? std::min(layout.width, kSvgMostPixelsWide) : viewWidth;
+    const float height = width * layout.height / layout.width;
+    const float shrink = std::min(1.0f, kSvgMostPixelsWide / std::max(width, height)); // 0 where `height` overflowed
+    return RasterSize{.width = static_cast<std::uint32_t>(width * shrink), .height = static_cast<std::uint32_t>(std::lround(height * shrink))};
+}
+
+/// the height of a figure drawn `width` pixels wide, at least one and at most the limit
+[[nodiscard]] static std::uint32_t figureHeightOf(std::uint32_t width, float drawingWidth, float drawingHeight) {
+    const float height = static_cast<float>(width) * drawingHeight / std::max(drawingWidth, 1.0f);
+    return static_cast<std::uint32_t>(std::lround(std::isfinite(height) ? std::clamp(height, 1.0f, kSvgMostPixelsWide) : 1.0f));
+}
+
+GR4_PRESENT_NOINLINE static void reportOnce(Viewer& viewer, DiagnosticKind kind, std::string subject, std::string detail) {
+    if (std::string key = std::format("{}: {}", subject, detail); viewer.reportedClips.insert(std::move(key)).second) {
+        viewer.diagnostics.report(kind, std::move(subject), std::move(detail));
+    }
+}
+
+AnimationPlan animationPlanOf(const Document& document) { return planOf(document.blocks | std::views::filter(isAnimateBlock) | std::views::transform(&Block::fields) | std::views::join | std::ranges::to<std::vector>()); }
+
+/// for the master (blocks naming no `source:` or `masterSource`), else for `figure`, with the lines of the sidecar they
+/// name (`tracks: <file>`) after them; what the sidecar cannot say is told once
+[[nodiscard]] static AnimationPlan animationPlanWithSidecarsOf(Viewer& viewer, const Section& section, std::string_view masterSource, std::string_view figure = {}) {
+    std::vector<std::pair<std::string, std::string>> fields;
+    const auto                                       forThisDrawing = [&](const Block& block) {
+        const std::string_view named = block.field("source");
+        return isAnimateBlock(block) && (figure.empty() ? named.empty() || named == masterSource : named == figure);
+    };
+    for (const Block& block : section.document.blocks | std::views::filter(forThisDrawing)) {
+        fields.insert(fields.end(), block.fields.begin(), block.fields.end());
+    }
+    AnimationPlan own = planOf(fields);
+    if (own.tracksFile.empty()) [[likely]] {
+        return own;
+    }
+    const std::string      subject = std::format("{}/:::animate", viewIdOf(section));
+    const auto             once    = [&](std::string detail) { reportOnce(viewer, DiagnosticKind::unsupportedBlock, subject, std::move(detail)); };
+    const std::string_view text    = figureTextOf(viewer, own.tracksFile);
+    if (text.empty()) {
+        once(std::format("`tracks: {}` names no file of the deck", own.tracksFile));
+        return own;
+    }
+    SidecarLines sidecar = sidecarLinesOf(text, own.tracksFile);
+    for (const std::string& note : sidecar.notes) {
+        once(note);
+    }
+    std::erase_if(sidecar.fields, [](const auto& field) { return field.first == "tracks"; }); // a sidecar names no further sidecar
+    fields.insert(fields.end(), sidecar.fields.begin(), sidecar.fields.end());
+    AnimationPlan plan = planOf(fields);
+    for (const std::string& note : plan.notes | std::views::drop(own.notes.size())) {
+        once(std::format("{}: {}", own.tracksFile, note)); // the slide's own were told at load
+    }
+    return plan;
+}
+
+/// `animationPlanWithSidecarsOf`, parsed once per slide and drawing until the deck is loaded again
+[[nodiscard]] static const AnimationPlan& cachedPlanOf(Viewer& viewer, const Section& section, std::string_view masterSource, std::string_view figure = {}) {
+    const std::string key   = std::format("{}\n{}\n{}", viewIdOf(section), masterSource, figure);
+    auto              found = viewer.slides.plans.find(key);
+    if (found == viewer.slides.plans.end()) [[unlikely]] {
+        found = viewer.slides.plans.emplace(key, animationPlanWithSidecarsOf(viewer, section, masterSource, figure)).first;
+    }
+    return found->second;
+}
+
+/// `hiddenAt`, plus a step morph's sources once their targets appear
+[[nodiscard]] static std::vector<std::string> hiddenOnSlide(Viewer& viewer, const SectionVisual& visual, std::size_t step) {
+    std::vector<std::string> hidden = hiddenAt(*visual.layout, static_cast<int>(step));
+    if (visual.section != nullptr && std::ranges::any_of(visual.section->document.blocks, isAnimateBlock)) {
+        std::ranges::move(morphSourcesHiddenAt(*visual.layout, cachedPlanOf(viewer, *visual.section, visual.source), static_cast<int>(step)), std::back_inserter(hidden));
+    }
+    return hidden;
+}
+
+/// `raster` cleared and drawn, then uploaded as it lies, plutovg packing its rows
+static void paint(Texture& texture, lunasvg::Bitmap& raster, std::span<const lunasvg::Element> elements, const lunasvg::Matrix& outer, int width, int height) {
+    if (raster.isNull() || raster.width() != width || raster.height() != height) {
+        raster = lunasvg::Bitmap(width, height);
+    }
+    raster.clear(0x00000000);
+    renderInto(raster, elements, outer);
+    raster.convertToRGBA();
+    texture.replaceRgba(std::span<const unsigned char>{raster.data(), static_cast<std::size_t>(raster.stride()) * static_cast<std::size_t>(height)}, width, height);
+}
+
+[[nodiscard]] static Texture textureOf(std::span<const lunasvg::Element> elements, const lunasvg::Matrix& outer, int width, int height) {
+    Texture         texture;
+    lunasvg::Bitmap raster;
+    paint(texture, raster, elements, outer, width, height);
+    return texture;
+}
+
+[[nodiscard]] static Texture runsTextureOf(const SvgLayers& layers, const lunasvg::Document& document, std::uint32_t width, std::uint32_t height) { return textureOf(layers.runs | std::views::join | std::ranges::to<std::vector>(), outerFor(document, width, height), static_cast<int>(width), static_cast<int>(height)); }
+
+/// at the resolution `width` by `height` gives, its texture and raster reused; no texture where `elements` draw nothing
+static void repaint(BoxedPicture& picture, std::span<const lunasvg::Element> elements, const lunasvg::Matrix& outer, std::uint32_t width, std::uint32_t height) {
+    PixelBox box = pixelBoxOf(elements, outer, width, height);
+    if (box.width == 0U || box.height == 0U) {
+        picture.texture.release();
+        return;
+    }
+    // sizes in steps of `kGrain` pixels, so a part that moves by a pixel keeps its raster and texture
+    constexpr std::uint32_t kGrain = 32U;
+    const auto              grown  = [](std::uint32_t at, std::uint32_t size, std::uint32_t limit) {
+        const std::uint32_t wanted = std::min((size + kGrain - 1U) / kGrain * kGrain, limit);
+        return std::pair{std::min(at, limit - wanted), wanted};
+    };
+    std::tie(box.x, box.width)  = grown(box.x, box.width, width);
+    std::tie(box.y, box.height) = grown(box.y, box.height, height);
+    paint(picture.texture, picture.raster, elements, lunasvg::Matrix::translated(-static_cast<float>(box.x), -static_cast<float>(box.y)) * outer, static_cast<int>(box.width), static_cast<int>(box.height));
+    picture.area = Rectangle{.x = static_cast<float>(box.x) / static_cast<float>(width), .y = static_cast<float>(box.y) / static_cast<float>(height), .width = static_cast<float>(box.width) / static_cast<float>(width), .height = static_cast<float>(box.height) / static_cast<float>(height)};
+}
+
+/// tells the presenter `morph`'s notes under `subject`, then rasterises each side's static parts at `raster`, the
+/// master's own size, so the morph lies where the drawing does; `run.morph` stays empty where there is nothing to draw
+static void adoptMorph(Viewer& viewer, SvgMorphRun& run, SvgMorph&& morph, RasterSize raster, const std::string& subject) {
+    for (const std::string& note : morph.notes) {
+        reportOnce(viewer, DiagnosticKind::unsupportedBlock, subject, note);
+    }
+    if (morph.pairs.empty() || raster.empty()) {
+        return;
+    }
+    run.width    = raster.width;
+    run.height   = raster.height;
+    run.arriving = runsTextureOf(morph.toLayers, *morph.to, run.width, run.height);
+    run.leaving  = runsTextureOf(morph.fromLayers, *morph.from, run.width, run.height);
+    run.morph    = std::move(morph);
+}
+
+/// leaves `morph` empty where nothing pairs
+GR4_PRESENT_NOINLINE static void buildStepMorph(Viewer& viewer, const SectionVisual& visual, SvgMorphRun& run, const FrameInput& input) {
+    const std::string_view text    = figureTextOf(viewer, visual.source);
+    const std::string      subject = std::format("{}/step {}", run.to.viewId, run.to.step);
+    auto                   morph   = morphBetween(text, hiddenOnSlide(viewer, visual, run.to.step - 1UZ), text, hiddenOnSlide(viewer, visual, run.to.step), cachedPlanOf(viewer, *visual.section, visual.source));
+    if (!morph || morph->pairs.empty()) {
+        return;
+    }
+    adoptMorph(viewer, run, std::move(*morph), rasterSizeOf(*visual.layout, input.viewport.x), subject);
+}
+
+/// empty when this step does not morph, was not played forward, or is over
+[[nodiscard]] static std::vector<DocumentView::BackdropLayer> stepMorphBackdropOf(Viewer& viewer, const SectionVisual& visual, std::size_t step, const FrameInput& input) {
+    // a step morph that has run gives back its pictures once no frame draws them; one that could not be built stays, so
+    // it is not built again each frame
+    if (std::optional<SvgMorphRun>& held = viewer.slides.stepMorph; held.has_value() && held->morph.has_value() && held->lastDrawnFrame + 1 < input.frame) [[unlikely]] {
+        held.reset();
+    }
+    const Reveal* reveal = visual.section == nullptr || step == 0UZ ? nullptr : visual.section->document.revealOf(static_cast<int>(step));
+    if (reveal == nullptr || reveal->kind != "morph") [[likely]] {
+        return {};
+    }
+    const Cursor at{.viewId = std::string{viewIdOf(*visual.section)}, .step = step};
+    if (at != viewer.navigator.cursor || !viewer.slides.stepSince.has_value() || viewer.exporting.has_value() || visual.layout == nullptr || !isSvgReference(visual.source) || visual.frame.width > 0.0f || visual.rotation != 0.0f) {
+        return {};
+    }
+    const float seconds = reveal->seconds.value_or(viewer.loader.manifest().transitionSeconds);
+    const float elapsed = static_cast<float>(input.time - *viewer.slides.stepSince);
+    if (elapsed >= seconds) {
+        return {};
+    }
+    std::optional<SvgMorphRun>& run  = viewer.slides.stepMorph;
+    const Cursor                from = Cursor{.viewId = at.viewId, .step = step - 1UZ};
+    if (!run.has_value() || run->from != from || run->to != at) [[unlikely]] {
+        run.emplace(SvgMorphRun{.from = from, .to = at});
+        buildStepMorph(viewer, visual, *run, input);
+    }
+    if (!run->morph.has_value()) {
+        return {};
+    }
+    if (std::exchange(run->lastDrawnFrame, input.frame) != input.frame) {
+        applyMorph(*run->morph, elapsed / seconds, seconds);
+        repaint(run->moving, run->morph->fromLayers.units, outerFor(*run->morph->from, run->width, run->height), run->width, run->height);
+    }
+    const float eased = smoothstep(elapsed / seconds);
+    return {{.texture = &run->arriving, .opacity = 1.0f}, {.texture = &run->leaving, .opacity = 1.0f - eased}, {.texture = &run->moving.texture, .opacity = 1.0f, .area = run->moving.area}};
+}
+
+/// the clock of a slide at `at`: the current slide's steps as entered in this visit, read at `now`; any other
+/// slide (the one a transition leaves) and an export walk see every step settled
+[[nodiscard]] static std::vector<StepEntry> clockAt(Viewer& viewer, const Cursor& at, double now) {
+    if (at != viewer.navigator.cursor || viewer.exporting.has_value()) {
+        return std::vector<StepEntry>(at.step + 1UZ);
+    }
+    viewer.slides.stepVisit = visitSeen(std::move(viewer.slides.stepVisit), at, now);
+    return stepClockOf(viewer.slides.stepVisit, at.step, now);
+}
+
+/// leaves `timeline` empty, telling the presenter once, where the figure cannot be animated
+GR4_PRESENT_NOINLINE static void buildFigureRun(Viewer& viewer, const SectionVisual& visual, SvgFigureRun& run) {
+    const AnimationPlan& plan = cachedPlanOf(viewer, *visual.section, visual.source, run.source);
+    if (!plan.hasTimeline()) {
+        return;
+    }
+    const std::string      subject = std::format("{}/:::animate {}", run.at.viewId, run.source);
+    const auto             once    = [&](std::string detail) { reportOnce(viewer, DiagnosticKind::unsupportedBlock, subject, std::move(detail)); };
+    const std::string_view text    = figureTextOf(viewer, run.source);
+    if (text.empty()) {
+        once("names no drawing of the deck");
+        return;
+    }
+    auto timeline = timelineOf(text, {}, plan);
+    if (!timeline) {
+        once(timeline.error());
+        return;
+    }
+    for (const std::string& note : timeline->notes) {
+        once(note);
+    }
+    run.timeline = std::move(*timeline);
+}
+
+/// each figure a slide's `:::animate` blocks name by `source:`, drawn into the texture `imageFor` hands out
+static void animateFigures(Viewer& viewer, const SectionVisual& visual, std::size_t step, const FrameInput& input) {
+    viewer.slides.figuresShown.clear();
+    std::vector<std::string> figures;
+    for (const Block& block : visual.section == nullptr ? std::span<const Block>{} : std::span<const Block>{visual.section->document.blocks}) {
+        const std::string_view named = block.field("source");
+        if (isAnimateBlock(block) && !named.empty() && named != visual.source && isSvgReference(named) && !std::ranges::contains(figures, named)) {
+            figures.emplace_back(named);
+        }
+    }
+    auto&     runs  = viewer.slides.svgFigures;
+    const int frame = input.frame;
+    // a run not shown last frame or this one is dropped; two slides drawn in one frame keep each other's
+    std::erase_if(runs, [frame](const SvgFigureRun& run) { return run.lastDrawnFrame < frame - 1; });
+    if (figures.empty()) [[likely]] {
+        return;
+    }
+    const Cursor at{.viewId = std::string{viewIdOf(*visual.section)}, .step = step};
+    const ImVec2 viewport = input.viewport;
+    const auto   width    = static_cast<std::uint32_t>(DocumentView::columnWidth(viewport.x, Fonts::slideBodySize(viewport.x, viewport.y))); // as `imageFor` asks
+    for (const std::string& figure : figures) {
+        if (std::ranges::none_of(runs, [&](const SvgFigureRun& run) { return run.at == at && run.source == figure && run.width == width; })) [[unlikely]] {
+            buildFigureRun(viewer, visual, runs.emplace_back(SvgFigureRun{.at = at, .source = figure, .width = width}));
+        }
+    }
+    const std::vector<StepEntry> steps        = clockAt(viewer, at, input.time);
+    const float                  slideSeconds = visual.duration > 0.0f ? visual.duration : viewer.loader.manifest().transitionSeconds;
+    for (SvgFigureRun& run : runs) {
+        if (run.at != at || run.width != width || !std::ranges::contains(figures, run.source)) {
+            continue;
+        }
+        const bool drawnThisFrame = std::exchange(run.lastDrawnFrame, frame) == frame; // a second view (a miniature) reuses the picture
+        if (!run.timeline.has_value()) {
+            continue;
+        }
+        if (!drawnThisFrame && (applyTimeline(*run.timeline, slideSeconds, steps) || run.texture.id == 0)) {
+            const lunasvg::Document& document = *run.timeline->document;
+            const std::uint32_t      height   = figureHeightOf(width, document.width(), document.height());
+            paint(run.texture, run.raster, std::array{document.documentElement()}, outerFor(document, width, height), static_cast<int>(width), static_cast<int>(height));
+        }
+        if (viewer.exporting.has_value()) [[unlikely]] {
+            run.shown = shownTextOf(*run.timeline, figureTextOf(viewer, run.source));
+        }
+        viewer.slides.figuresShown.push_back(&run);
+    }
+}
+
+/// the stack for the units finished now; a static picture whose elements did not change keeps its texture
+static void restack(SvgTimelineRun& run, const SvgTimeline& timeline) {
+    SvgStack             stack = stackOf(timeline.layers, run.finished);
+    std::vector<Texture> statics;
+    for (const std::vector<lunasvg::Element>& part : stack.statics) {
+        const auto kept = std::ranges::find(run.stack.statics, part);
+        if (kept != run.stack.statics.end() && !part.empty()) {
+            statics.push_back(std::move(run.statics[static_cast<std::size_t>(kept - run.stack.statics.begin())]));
+        } else {
+            statics.push_back(part.empty() ? Texture{} : textureOf(part, outerFor(*timeline.document, run.width, run.height), static_cast<int>(run.width), static_cast<int>(run.height)));
+        }
+    }
+    run.stack   = std::move(stack);
+    run.statics = std::move(statics);
+}
+
+/// leaves `timeline` empty, telling the presenter once, where the slide cannot be animated
+GR4_PRESENT_NOINLINE static void buildTimelineRun(Viewer& viewer, const SectionVisual& visual, SvgTimelineRun& run) {
+    const std::string    subject = std::format("{}/:::animate", run.at.viewId);
+    const auto           once    = [&](std::string detail) { reportOnce(viewer, DiagnosticKind::unsupportedBlock, subject, std::move(detail)); };
+    const AnimationPlan& plan    = cachedPlanOf(viewer, *visual.section, visual.source);
+    if (!plan.hasTimeline()) {
+        return; // its lines shape the morph into the slide
+    }
+    auto timeline = timelineOf(figureTextOf(viewer, visual.source), hiddenOnSlide(viewer, visual, run.at.step), plan);
+    if (!timeline) {
+        once(timeline.error());
+        return;
+    }
+    for (const std::string& note : timeline->notes) {
+        once(note);
+    }
+    run.finished.assign(timeline->unitTargets.size(), false);
+    restack(run, *timeline);
+    run.timeline = std::move(*timeline);
+}
+
+/// `parallax` layers follow `cameraFrame` by their factor; empty where the slide animates nothing, or the camera turns
+[[nodiscard]] static std::vector<DocumentView::BackdropLayer> animatedBackdropOf(Viewer& viewer, const SectionVisual& visual, std::size_t step, const Rectangle& cameraFrame, const FrameInput& input) {
+    auto&     runs      = viewer.slides.svgTimelines;
+    const int thisFrame = input.frame;
+    // a run not shown last frame or this one is dropped; two slides drawn in one frame keep each other's
+    std::erase_if(runs, [thisFrame](const SvgTimelineRun& run) { return run.lastDrawnFrame < thisFrame - 1; });
+    if (visual.section == nullptr || visual.layout == nullptr || !isSvgReference(visual.source) || visual.rotation != 0.0f || std::ranges::none_of(visual.section->document.blocks, isAnimateBlock)) {
+        return {};
+    }
+    const Cursor at{.viewId = std::string{viewIdOf(*visual.section)}, .step = step};
+    // the master's own raster size, so the moving parts lie where the drawing does
+    const RasterSize raster = rasterSizeOf(*visual.layout, input.viewport.x);
+    if (raster.empty()) [[unlikely]] {
+        return {};
+    }
+    const auto [width, height] = raster;
+    auto found                 = std::ranges::find_if(runs, [&](const SvgTimelineRun& run) { return run.at == at && run.width == width && run.height == height; });
+    if (found == runs.end()) [[unlikely]] {
+        found = runs.insert(runs.end(), SvgTimelineRun{.at = at, .width = width, .height = height});
+        buildTimelineRun(viewer, visual, *found);
+    }
+    const bool drawnThisFrame = std::exchange(found->lastDrawnFrame, thisFrame) == thisFrame; // a second view (a miniature) reuses the pictures
+    if (!found->timeline.has_value()) {
+        return {};
+    }
+
+    const std::vector<StepEntry> steps        = clockAt(viewer, at, input.time);
+    const float                  slideSeconds = visual.duration > 0.0f ? visual.duration : viewer.loader.manifest().transitionSeconds;
+    // for `parallax`; none with the whole drawing in view
+    Point cameraShiftInDrawing{};
+    if (cameraFrame.width > 0.0f && cameraFrame.height > 0.0f) {
+        const Affine toDrawing = inverseOf(affineOf(found->timeline->drawingToDocument));
+        const Point  camera    = mapped(toDrawing, Point{.x = cameraFrame.x + 0.5f * cameraFrame.width, .y = cameraFrame.y + 0.5f * cameraFrame.height});
+        const Point  middle    = mapped(toDrawing, Point{.x = 0.5f * visual.layout->width, .y = 0.5f * visual.layout->height});
+        cameraShiftInDrawing   = Point{.x = camera.x - middle.x, .y = camera.y - middle.y};
+    }
+    if (!drawnThisFrame && (applyTimeline(*found->timeline, slideSeconds, steps, cameraShiftInDrawing) || found->moving.size() != found->stack.moving.size())) {
+        if (std::vector<bool> finished = finishedUnitsAt(*found->timeline, slideSeconds, steps); finished != found->finished) {
+            found->finished = std::move(finished);
+            restack(*found, *found->timeline);
+        }
+        const lunasvg::Matrix outer = outerFor(*found->timeline->document, width, height);
+        found->moving.resize(found->stack.moving.size());
+        for (std::size_t part = 0UZ; part < found->moving.size(); ++part) {
+            repaint(found->moving[part], found->stack.moving[part], outer, width, height);
+        }
+    }
+    std::vector<DocumentView::BackdropLayer> layers;
+    for (std::size_t index = 0UZ; index < found->statics.size(); ++index) {
+        layers.push_back({.texture = &found->statics[index], .opacity = 1.0f});
+        if (index < found->moving.size()) {
+            layers.push_back({.texture = &found->moving[index].texture, .opacity = 1.0f, .area = found->moving[index].area});
+        }
+    }
+    // an exported page outlines the drawing as shown: each step's end, the loops at rest
+    if (viewer.exporting.has_value()) [[unlikely]] {
+        viewer.documentView.backdropDrawing = shownTextOf(*found->timeline, figureTextOf(viewer, visual.source));
+    }
+    return layers;
+}
+
 void drawSection(Viewer& viewer, const SectionVisual& visual, std::size_t step, float opacity, const Rectangle& frame, bool live, const DocumentView::CameraMove& move, float infoOpacity, float rotation) {
     if (visual.section == nullptr) {
         return;
     }
+    const FrameInput input{.time = ImGui::GetTime(), .frame = ImGui::GetFrameCount(), .viewport = ImGui::GetMainViewport()->Size};
     // a cross-fade draws two sections in one frame and a widget drawn twice would reuse one ImPlot identity, so only
     // the arriving section draws live regions; an effect viewport has no identity to share and draws in either
     viewer.documentView.regionFor = [&viewer, &visual, live, step](std::string_view id, const DocumentView::RegionBoxes& boxes) {
@@ -304,7 +689,16 @@ void drawSection(Viewer& viewer, const SectionVisual& visual, std::size_t step, 
     };
     viewer.documentView.layout         = visual.layout;
     viewer.documentView.layoutBackdrop = nullptr;
-    viewer.documentView.layoutSource   = visual.source;
+    viewer.documentView.backdropDrawing.clear();
+    animateFigures(viewer, visual, step, input);
+    if (!viewer.slides.backdropLayers.empty()) {
+        viewer.documentView.backdropLayers = viewer.slides.backdropLayers;
+    } else if (std::vector<DocumentView::BackdropLayer> morphing = stepMorphBackdropOf(viewer, visual, step, input); !morphing.empty()) {
+        viewer.documentView.backdropLayers = std::move(morphing);
+    } else {
+        viewer.documentView.backdropLayers = animatedBackdropOf(viewer, visual, step, frame, input);
+    }
+    viewer.documentView.layoutSource = visual.source;
     viewer.documentView.layoutHidden.clear();
     viewer.documentView.cameraSource = visual.image;
     if (visual.layout == nullptr && visual.image.empty()) {
@@ -341,12 +735,10 @@ void drawSection(Viewer& viewer, const SectionVisual& visual, std::size_t step, 
         viewer.documentView.layout = &viewer.slides.grid;
     }
     if (visual.layout != nullptr) {
-        const std::vector<std::string> hidden = hiddenAt(*visual.layout, static_cast<int>(step));
+        const std::vector<std::string> hidden = hiddenOnSlide(viewer, visual, step);
         viewer.documentView.layoutHidden      = hidden;
-        // a drawing far larger than the view is one the camera moves into: rasterised at its own size, up to a limit
-        const float viewWidth              = ImGui::GetMainViewport()->Size.x;
-        const float rasterWidth            = visual.layout->width > viewWidth * 1.25f ? std::min(visual.layout->width, kSvgMostPixelsWide) : viewWidth;
-        viewer.documentView.layoutBackdrop = viewer.figures.get(visual.source, static_cast<std::uint32_t>(rasterWidth), hidden);
+        const RasterSize raster               = rasterSizeOf(*visual.layout, input.viewport.x);
+        viewer.documentView.layoutBackdrop    = raster.empty() ? nullptr : viewer.figures.get(visual.source, raster.width, hidden);
     }
 
     viewer.documentView.areaContent   = visual.areaContent;
@@ -362,23 +754,23 @@ void drawSection(Viewer& viewer, const SectionVisual& visual, std::size_t step, 
     viewer.documentView.document      = &visual.section->document;
     viewer.documentView.sectionId     = visual.section->id;
     viewer.documentView.step          = static_cast<int>(step);
-    viewer.documentView.stepSeconds   = live && viewer.slides.stepSince ? static_cast<float>(ImGui::GetTime() - *viewer.slides.stepSince) : -1.0f;
+    viewer.documentView.stepSeconds   = live && viewer.slides.stepSince ? static_cast<float>(input.time - *viewer.slides.stepSince) : -1.0f;
     // the slide being entered, also while a push or zoom moves it in: its boxes are held back until the move ends
     const bool entering                = viewer.slides.arrivedAt.has_value() && viewIdOf(*visual.section) == viewer.navigator.cursor.viewId;
     viewer.documentView.arriving       = entering;
-    viewer.documentView.arrivedSeconds = entering ? static_cast<float>(ImGui::GetTime() - *viewer.slides.arrivedAt) : -1.0f;
+    viewer.documentView.arrivedSeconds = entering ? static_cast<float>(input.time - *viewer.slides.arrivedAt) : -1.0f;
     viewer.documentView.cameraFrame    = frame;
     viewer.documentView.opacity        = opacity;
 
     // a raster is framed in its own texture coordinates, so the camera does not need the file's pixel size
-    viewer.documentView.cameraImage    = visual.image.empty() ? nullptr : viewer.figures.get(visual.image, static_cast<std::uint32_t>(ImGui::GetMainViewport()->Size.x));
+    viewer.documentView.cameraImage    = visual.image.empty() ? nullptr : viewer.figures.get(visual.image, static_cast<std::uint32_t>(input.viewport.x));
     viewer.documentView.cameraUv       = visual.image.empty() ? Rectangle{} : frame;
     viewer.documentView.cameraScope    = visual.scope;
     viewer.documentView.cameraMove     = visual.image.empty() ? DocumentView::CameraMove{} : move;
     viewer.documentView.cameraRotation = rotation;
     viewer.documentView.infoBox        = DocumentView::InfoBox{.contents = visual.info, .aside = visual.infoAside, .region = visual.region, .side = visual.infoSide, .opacity = infoOpacity};
-    viewer.figures.clock               = ImGui::GetTime();
-    viewer.videos.clock                = ImGui::GetTime();
+    viewer.figures.clock               = input.time;
+    viewer.videos.clock                = input.time;
     viewer.documentView.afterBackdrop  = visual.background.empty() || visual.background == "none" ? std::function<void(ImDrawList&)>{} : [&viewer, &visual](ImDrawList& list) { drawBackgroundEffect(viewer, visual.background, list); };
     // an overlay takes the whole slide as a picture, inside whatever a transition takes it for
     const std::function<void(ImDrawList&)> before = viewer.documentView.beforeDrawing;
@@ -416,8 +808,7 @@ void drawSection(Viewer& viewer, const SectionVisual& visual, std::size_t step, 
     // reported per frame, not at load, as fit depends on the window; once per box, as a person reads the list
     for (const DocumentView::Overrun& box : viewer.documentView.clipped) {
         const std::string named = visual.section->id + "/" + box.id;
-        if (std::ranges::find(viewer.reportedClips, named) == viewer.reportedClips.end()) {
-            viewer.reportedClips.push_back(named);
+        if (viewer.reportedClips.insert(named).second) {
             const char* const clipReason = box.shrank ? "already at the smallest size allowed" : "and this box was told not to shrink";
             viewer.diagnostics.report(DiagnosticKind::clippedContent, named, std::format("{} px of content in a {} px box, {}", std::lround(box.wanted), std::lround(box.available), clipReason));
             buildSideMenu(viewer); // the menu counts the problems and is built once
@@ -433,8 +824,7 @@ void drawSection(Viewer& viewer, const SectionVisual& visual, std::size_t step, 
     // likewise a bar put in an area the layout lacks, drawn beside the charts
     for (const std::string& bar : viewer.documentView.barsWithoutArea) {
         const std::string named = visual.section->id + "/" + bar;
-        if (std::ranges::find(viewer.reportedClips, named) == viewer.reportedClips.end()) {
-            viewer.reportedClips.push_back(named);
+        if (viewer.reportedClips.insert(named).second) {
             viewer.diagnostics.report(DiagnosticKind::unsupportedBlock, named, "the layout has no such area; the bar is drawn beside the region's charts");
             buildSideMenu(viewer);
         }
@@ -505,6 +895,7 @@ void settleCursor(Viewer& viewer, const Cursor& before, Move move) {
     if (viewer.slides.arrivedAt && viewer.transition.running()) {
         *viewer.slides.arrivedAt += static_cast<double>(viewer.transition.duration); // a box's clock starts when the move ends
     }
+    viewer.slides.stepVisit = visitAfter(viewer.slides.stepVisit, before, viewer.navigator.cursor, forward || move == Move::back, viewer.slides.arrivedAt, ImGui::GetTime());
     publishCursor(viewer);
     if (viewer.navigator.cursor.viewId != before.viewId) {
         viewer.videos.rewind(forward); // a reveal step within a view must not
@@ -586,12 +977,43 @@ void advanceOnItsOwn(Viewer& viewer, float seconds) {
 
 void advanceTransition(Viewer& viewer, float seconds) {
     if (viewer.transition.kind == Transition::Kind::none) {
+        viewer.slides.svgMorph.reset();
         return;
     }
     viewer.transition.elapsed += seconds;
     if (viewer.transition.elapsed >= viewer.transition.duration) {
         viewer.transition.kind = Transition::Kind::none;
+        viewer.slides.svgMorph.reset();
     }
+}
+
+/// leaves `morph` empty where the masters do not morph; one drawing on both sides is a camera move
+GR4_PRESENT_NOINLINE static void buildSvgMorph(Viewer& viewer, const SectionVisual& leaving, const SectionVisual& incoming, SvgMorphRun& run, float viewWidth) {
+    const Cursor& from     = run.from;
+    const Cursor& to       = run.to;
+    const bool    drawings = leaving.layout != nullptr && incoming.layout != nullptr && isSvgReference(leaving.source) && isSvgReference(incoming.source) && leaving.source != incoming.source;
+    const bool    whole    = leaving.frame.width <= 0.0f && incoming.frame.width <= 0.0f && leaving.rotation == 0.0f && incoming.rotation == 0.0f;
+    if (!drawings || !whole) {
+        return;
+    }
+    auto morph = morphBetween(figureTextOf(viewer, leaving.source), hiddenOnSlide(viewer, leaving, from.step), figureTextOf(viewer, incoming.source), hiddenOnSlide(viewer, incoming, to.step), cachedPlanOf(viewer, *incoming.section, incoming.source));
+    if (!morph) [[unlikely]] {
+        return;
+    }
+    adoptMorph(viewer, run, std::move(*morph), rasterSizeOf(*incoming.layout, viewWidth), incoming.source);
+}
+
+/// built on the transition's first frame; null where the masters do not morph
+[[nodiscard]] static SvgMorphRun* svgMorphFor(Viewer& viewer, const SectionVisual& leaving, const SectionVisual& incoming, float viewWidth) {
+    const Cursor&               from = viewer.transition.from;
+    const Cursor&               to   = viewer.navigator.cursor;
+    std::optional<SvgMorphRun>& run  = viewer.slides.svgMorph;
+    if (run.has_value() && run->from == from && run->to == to) [[likely]] {
+        return run->morph.has_value() ? &*run : nullptr;
+    }
+    run.emplace(SvgMorphRun{.from = from, .to = to});
+    buildSvgMorph(viewer, leaving, incoming, *run, viewWidth);
+    return run->morph.has_value() ? &*run : nullptr;
 }
 
 /// scales the vertices [fromVertex, toVertex) and commands [fromCommand, toCommand) of `list` about the viewport's
@@ -737,13 +1159,26 @@ void drawCurrentSection(Viewer& viewer) {
         return;
     }
     if (kind == Transition::Kind::morph) {
-        // matched blocks move between their boxes while the rest fades; clipping is lifted so a box edge cannot cut one
+        // matched blocks move between their boxes while the rest fades; clipping is lifted so a box edge cannot cut one;
+        // two drawn masters morph too, their pictures not faded with the words
+        SvgMorphRun* const drawings = svgMorphFor(viewer, leaving, incoming, ImGui::GetMainViewport()->Size.x);
+        if (drawings != nullptr && drawings->morph.has_value()) {
+            applyMorph(*drawings->morph, viewer.transition.elapsed / std::max(viewer.transition.duration, 1e-3f), viewer.transition.duration);
+            repaint(drawings->moving, drawings->morph->fromLayers.units, outerFor(*drawings->morph->from, drawings->width, drawings->height), drawings->width, drawings->height);
+            viewer.slides.backdropLayers = {{.texture = &drawings->arriving, .opacity = 1.0f}, {.texture = &drawings->leaving, .opacity = 1.0f - eased}};
+        }
         drawSection(viewer, leaving, viewer.transition.from.step, 1.0f, leaving.cameraFrame(), false);
-        ImDrawList* list = viewer.documentView.drawnInto;
+        const std::pair<int, int> leavingBackdrop = drawings != nullptr ? viewer.documentView.backdropVertices : std::pair{0, 0};
+        ImDrawList*               list            = viewer.documentView.drawnInto;
         list->AddDrawCmd();
         const int                     split  = list->VtxBuffer.Size;
         const std::vector<DrawnPiece> before = viewer.documentView.drawnBlocks;
+        if (drawings != nullptr) {
+            viewer.slides.backdropLayers = {{.texture = &drawings->moving.texture, .opacity = 1.0f, .area = drawings->moving.area}};
+        }
         drawSection(viewer, incoming, viewer.navigator.cursor.step, 1.0f, incoming.cameraFrame(), false);
+        const std::pair<int, int> incomingBackdrop = drawings != nullptr ? viewer.documentView.backdropVertices : std::pair{0, 0};
+        viewer.slides.backdropLayers.clear();
         if (list != viewer.documentView.drawnInto) {
             return;
         }
@@ -752,13 +1187,15 @@ void drawCurrentSection(Viewer& viewer) {
         for (ImDrawCmd& command : list->CmdBuffer) {
             command.ClipRect = ImVec4{0.0f, 0.0f, whole.x, whole.y};
         }
-        const auto fade = [list](int from, int to, float alpha) {
+        const auto fade = [list](int from, int to, float alpha, std::pair<int, int> kept) {
             for (int index = from; index < to; ++index) {
-                list->VtxBuffer[index].col = dimmed(list->VtxBuffer[index].col, alpha);
+                if (index < kept.first || index >= kept.second) {
+                    list->VtxBuffer[index].col = dimmed(list->VtxBuffer[index].col, alpha);
+                }
             }
         };
-        fade(0, split, 1.0f - eased);
-        fade(split, list->VtxBuffer.Size, eased);
+        fade(0, split, 1.0f - eased, leavingBackdrop);
+        fade(split, list->VtxBuffer.Size, eased, incomingBackdrop);
         morphPositions(std::span<ImDrawVert>{list->VtxBuffer.Data, static_cast<std::size_t>(list->VtxBuffer.Size)}, before, after, eased);
         return;
     }

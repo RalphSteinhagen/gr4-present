@@ -14,6 +14,7 @@
 #include "RasterCamera.hpp"
 #include "ShaderTransition.hpp"
 #include "SideMenu.hpp"
+#include "SvgAnimation.hpp"
 #include "SvgImage.hpp"
 #include "SwipeNavigation.hpp"
 #include "Texture.hpp"
@@ -46,6 +47,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 /**
@@ -87,6 +89,55 @@ struct StageState {
     ContentCapture to;
     std::size_t    step      = static_cast<std::size_t>(-1);
     double         startedAt = 0.0;
+};
+
+/// a drawing's moving parts drawn only as large as their box, `area` in fractions of the drawing; held because ImGui
+/// draws it after the frame is built
+struct BoxedPicture {
+    Texture         texture;
+    Rectangle       area = {.x = 0.0f, .y = 0.0f, .width = 1.0f, .height = 1.0f};
+    lunasvg::Bitmap raster; // kept between frames, so a picture redrawn at one size allocates nothing
+};
+
+/// `arriving` and `leaving` are each side's static parts, rasterised once; `morph` is empty where the two drawings do
+/// not morph, so it is not tried again each frame
+struct SvgMorphRun {
+    Cursor                  from;
+    Cursor                  to;
+    std::optional<SvgMorph> morph          = {};
+    std::uint32_t           width          = 0U;
+    std::uint32_t           height         = 0U;
+    Texture                 arriving       = {};
+    Texture                 leaving        = {};
+    BoxedPicture            moving         = {};
+    int                     lastDrawnFrame = -1; // a second view of it in the same frame (a miniature) reuses the picture
+};
+
+/// a drawn master a `:::animate` block animates, at one view and step: `statics` rasterised once, `moving` again when a
+/// line moved; `timeline` is empty where the slide cannot be animated, so it is not tried again each frame
+struct SvgTimelineRun {
+    Cursor                     at;
+    std::uint32_t              width          = 0U;
+    std::uint32_t              height         = 0U;
+    std::optional<SvgTimeline> timeline       = {};
+    SvgStack                   stack          = {};
+    std::vector<Texture>       statics        = {};
+    std::vector<BoxedPicture>  moving         = {};
+    std::vector<bool>          finished       = {}; // per unit, drawn with the statics
+    int                        lastDrawnFrame = -1; // the frame it was last shown; a run unused for a whole frame is dropped
+};
+
+/// a figure (not the master) an `:::animate` block names by `source:`, at one view and step: small, so drawn whole
+/// again whenever a line moved; `timeline` is empty where it cannot be animated
+struct SvgFigureRun {
+    Cursor                     at;
+    std::string                source;
+    std::uint32_t              width          = 0U;
+    std::optional<SvgTimeline> timeline       = {};
+    Texture                    texture        = {};
+    lunasvg::Bitmap            raster         = {};
+    std::string                shown          = {}; // its text as shown, while a page is exported
+    int                        lastDrawnFrame = -1; // the frame it was last shown; a run unused for a whole frame is dropped
 };
 
 /// a deck being walked into a PDF: where each page is, and what each one drew once it had settled
@@ -158,7 +209,7 @@ struct Viewer {
     std::map<std::string, std::vector<Area>, std::less<>> imageRegions; // key: raster reference
     RegionRegistry                                        regions;
     Diagnostics                                           diagnostics;
-    std::vector<std::string>                              reportedClips;           // "view/box" of every clipping and "stalled/<region>" already reported, so each is reported once
+    std::unordered_set<std::string>                       reportedClips;           // every note already told once: clippings, stalled regions, animation and morph lines
     bool                                                  presenter = false;       // `?presenter`: notes and clock, no live graphs, follows the audience window
     std::optional<ExportWalk>                             exporting;               // `--export slides|steps`
     bool                                                  followingRemote = false; // applying a remote cursor, so it is not sent back
@@ -167,15 +218,23 @@ struct Viewer {
     ZoomPan                                               zoom;        // 1: the whole slide
     std::vector<ImDrawList*>                              zoomedLists; // this frame: the window's own list and each chart's
 
-    struct {                                         // owned by ViewerSlides.cpp
-        Layout                grid;                  // regenerated each frame
-        float                 heldForSeconds = 0.0f; // seconds on the current view, for `advance:`
-        std::optional<double> infoSince      = {};   // when the camera last came to rest
-        std::optional<double> stepSince      = {};   // empty arrives at once
-        std::optional<double> arrivedAt      = {};   // empty arrives at once
-        double                viewSince      = 0.0;  // when the cursor last moved
-        bool                  runsByItself   = true; // false after a step back or a jump, until the next step forward
-        ShaderTransition      shaderTransition;
+    struct {                                                            // owned by ViewerSlides.cpp
+        Layout                                   grid;                  // regenerated each frame
+        float                                    heldForSeconds = 0.0f; // seconds on the current view, for `advance:`
+        std::optional<double>                    infoSince      = {};   // when the camera last came to rest
+        std::optional<double>                    stepSince      = {};   // empty arrives at once
+        std::optional<double>                    arrivedAt      = {};   // empty arrives at once
+        StepVisit                                stepVisit      = {};   // the visit to the current view
+        double                                   viewSince      = 0.0;  // when the cursor last moved
+        bool                                     runsByItself   = true; // false after a step back or a jump, until the next step forward
+        ShaderTransition                         shaderTransition;
+        std::optional<SvgMorphRun>               svgMorph;       // while a morph between two drawn masters runs
+        std::optional<SvgMorphRun>               stepMorph;      // while a `:::step {in=morph}` morphs a drawn master into its next step
+        std::vector<SvgTimelineRun>              svgTimelines;   // of the slides last drawn: the current one, and the one a transition leaves
+        std::vector<SvgFigureRun>                svgFigures;     // their animated figures
+        std::map<std::string, AnimationPlan>     plans;          // key: "<view>\n<master>\n<figure>"; parsed on first sight
+        std::vector<const SvgFigureRun*>         figuresShown;   // of the slide being drawn, which `imageFor` hands out in place of the files
+        std::vector<DocumentView::BackdropLayer> backdropLayers; // set around one `drawSection` by a transition that draws the master itself
     } slides;
 
     struct {                                                                        // owned by ViewerEffects.cpp and ViewerStage.cpp
@@ -401,6 +460,9 @@ void                      drawPhoneLink(Viewer& viewer);
 void                      drawNotes(Viewer& viewer, float interfacePixelsPerPoint);
 [[nodiscard]] std::string titleOf(const Viewer& viewer, std::string_view viewId);
 void                      buildSideMenu(Viewer& viewer);
+
+/// a slide's `:::animate` blocks read as one, in the order written
+[[nodiscard]] AnimationPlan animationPlanOf(const Document& document);
 
 void               startExport(Viewer& viewer, std::string_view mode, bool exitWhenDone);
 void               beginExport(Viewer& viewer);

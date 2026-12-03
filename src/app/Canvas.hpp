@@ -32,7 +32,9 @@ struct Canvas {
     void filledTriangle(ImVec2 a, ImVec2 b, ImVec2 c, ImU32 colour) const;
     void filledCircle(ImVec2 centre, float radius, ImU32 colour) const;
     /// `source` says what the texture shows, which a page draws in its place
-    void image(ImTextureID texture, ImVec2 low, ImVec2 high, ImVec2 uvLow, ImVec2 uvHigh, ImU32 tint, RecordedImageKind kind, std::string_view source, float size = 0.0f, bool display = false, std::span<const std::string> hidden = {}) const;
+    void image(ImTextureID texture, ImVec2 low, ImVec2 high, ImVec2 uvLow, ImVec2 uvHigh, ImU32 tint, RecordedImageKind kind, std::string_view source, float size = 0.0f, bool display = false, std::span<const std::string> hidden = {}, std::string_view drawing = {}) const;
+    /// `image` without drawing: a picture drawn in several layers is recorded and made selectable once, whole
+    void noteImage(ImVec2 low, ImVec2 high, ImVec2 uvLow, ImVec2 uvHigh, ImU32 tint, RecordedImageKind kind, std::string_view source, float size = 0.0f, bool display = false, std::span<const std::string> hidden = {}, std::string_view drawing = {}) const;
 };
 
 } // namespace gr::present

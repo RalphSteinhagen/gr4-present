@@ -76,6 +76,7 @@ struct RecordedImage {
     float                    turnDegrees = 0.0f;  // degrees the view turned it, anticlockwise as seen, about (pivotX, pivotY)
     float                    pivotX      = 0.0f;
     float                    pivotY      = 0.0f;
+    std::string              drawing     = {}; // the text an animation showed a drawing as; empty reads `source`
 };
 
 /// words that lead somewhere: an address, or `#view` for another page of the same deck
