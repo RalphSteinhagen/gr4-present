@@ -2,6 +2,7 @@
 # buildable and testable without OpenDigitizer, ImGui or a browser.
 add_library(
   gr4-present-core STATIC
+  Affine.cpp
   DeckFiles.cpp
   Diagnostics.cpp
   EffectShaderText.cpp
@@ -17,6 +18,7 @@ add_library(
   PresentationLoader.cpp
   PackagePath.cpp
   RegionGeometry.cpp
+  Timeline.cpp
   TypeSize.cpp)
 
 target_include_directories(gr4-present-core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

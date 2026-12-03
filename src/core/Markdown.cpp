@@ -9,8 +9,6 @@
 #include <optional>
 #include <ranges>
 
-#include <gnuradio-4.0/TriggerMatcher.hpp> // trim
-
 namespace gr::present {
 
 namespace {
@@ -22,8 +20,6 @@ constexpr std::string_view kMathFence      = "$$";
 constexpr std::string_view kNotesDirective = "notes";
 
 constexpr int kMaxHeading = 6;
-
-using gr::trigger::detail::trim;
 
 /// `{shrink=off centre}`: space-separated `key=value` or a bare flag, which is `key=on`
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> fenceOptionsOf(std::string_view braced) {
@@ -362,7 +358,7 @@ struct ListMarker {
 } // namespace
 
 bool isConfigurationDirective(std::string_view name) noexcept {
-    constexpr std::array<std::string_view, 12> kConfigurationDirectives{"layout", "regions", "place", "grid", "view", "video", "qr", "references", "gr4", "shader", "stage", "figure"};
+    constexpr std::array<std::string_view, 13> kConfigurationDirectives{"layout", "regions", "place", "grid", "view", "video", "qr", "references", "gr4", "shader", "stage", "figure", "animate"};
     return std::ranges::contains(kConfigurationDirectives, name);
 }
 
@@ -1140,6 +1136,11 @@ Document parseMarkdown(std::string_view source) {
             if (key == "id") {
                 region.id = std::string{value};
             }
+            continue;
+        }
+        // an animation is lines of `key: value` only: a line without a colon is a slip, not words for the slide
+        if (insideDirective && !body.empty() && !body.starts_with('#') && !document.blocks.empty() && document.blocks.back().kind == BlockKind::directive && document.blocks.back().info == "animate") {
+            document.warnings.push_back(std::format("line {}: `:::animate` reads `key: value` lines; '{}' has no colon and is left out", index + 1UZ, body));
             continue;
         }
 

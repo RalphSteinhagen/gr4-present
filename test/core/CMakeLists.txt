@@ -1,4 +1,5 @@
 set(_core_tests
+    qa_Affine
     qa_DeckFiles
     qa_Diagnostics
     qa_EffectShaderText
@@ -17,6 +18,7 @@ set(_core_tests
     qa_RegionGeometry
     qa_Slice
     qa_Tar
+    qa_Timeline
     qa_TypeSize)
 if(EMSCRIPTEN)
   list(

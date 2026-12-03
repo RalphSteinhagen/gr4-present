@@ -11,13 +11,9 @@
 #include <optional>
 #include <ranges>
 
-#include <gnuradio-4.0/TriggerMatcher.hpp> // trim
-
 namespace gr::present {
 
 namespace {
-
-using gr::trigger::detail::trim;
 
 [[nodiscard]] bool isTrue(std::string_view value) noexcept { return value == "true" || value == "yes" || value == "1" || value == "on"; }
 

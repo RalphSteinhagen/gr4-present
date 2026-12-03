@@ -2,6 +2,7 @@
 #define GR4_PRESENT_NUMBER_HPP
 
 #include <charconv>
+#include <cmath>
 #include <optional>
 #include <string_view>
 #include <system_error>
@@ -19,13 +20,13 @@ template<typename T>
     return value;
 }
 
-/// a duration as an author writes it -- `2`, `0.5` or `3s` -- in seconds and not negative, or nothing
+/// a duration as an author writes it -- `2`, `0.5` or `3s` -- in seconds, finite and not negative, or nothing
 [[nodiscard]] inline std::optional<float> parseSeconds(std::string_view text) noexcept {
     if (text.ends_with('s')) {
         text.remove_suffix(1UZ);
     }
     const std::optional<float> seconds = parseNumber<float>(text);
-    return seconds && *seconds >= 0.0f ? seconds : std::nullopt;
+    return seconds && std::isfinite(*seconds) && *seconds >= 0.0f ? seconds : std::nullopt;
 }
 
 } // namespace gr::present
