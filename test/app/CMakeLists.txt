@@ -41,11 +41,33 @@ target_compile_definitions(
 target_link_libraries(
   qa_SvgImage
   PRIVATE ut
+          gr4-present-core
           gnuradio4::gnuradio-core
           lunasvg
           plutovg::plutovg
           gr4-present-options)
 add_test(NAME qa_SvgImage COMMAND qa_SvgImage)
+
+add_executable(
+  qa_SvgAnimation
+  qa_SvgAnimation.cpp
+  ${_app_source_dir}/SvgAnimation.cpp
+  ${_app_source_dir}/SvgImage.cpp
+  ${_app_source_dir}/BuiltinFace.cpp
+  ${_app_source_dir}/Layout.cpp)
+target_include_directories(qa_SvgAnimation PRIVATE ${_app_source_dir} ${_app_generated_dir})
+target_compile_definitions(qa_SvgAnimation
+                           PRIVATE GR4_PRESENT_DEFAULT_PRESENTATION="${CMAKE_SOURCE_DIR}/presentations/default")
+target_link_libraries(
+  qa_SvgAnimation
+  PRIVATE ut
+          gr4-present-test-support
+          gr4-present-core
+          gnuradio4::gnuradio-core
+          lunasvg
+          plutovg::plutovg
+          gr4-present-options)
+add_test(NAME qa_SvgAnimation COMMAND qa_SvgAnimation)
 
 add_executable(qa_VideoStream qa_VideoStream.cpp ${_app_source_dir}/VideoStream.cpp)
 target_include_directories(qa_VideoStream PRIVATE ${_app_source_dir})
@@ -297,6 +319,7 @@ foreach(
         qa_DocumentView
         qa_MainScreen
         qa_MathRender
-        qa_SvgImage)
+        qa_SvgImage
+        qa_SvgAnimation)
   target_link_libraries(${_viewer_test} PRIVATE gr4-present-recording)
 endforeach()

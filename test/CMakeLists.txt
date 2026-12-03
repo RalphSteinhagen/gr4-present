@@ -2,9 +2,7 @@
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 add_subdirectory(core)
-if(NOT EMSCRIPTEN)
-  add_subdirectory(benchmarks)
-endif()
+add_subdirectory(benchmarks) # only bm_SvgAnimation under Emscripten, whose frame cost differs from native
 if(GR4_PRESENT_ENABLE_EXPORT)
   add_subdirectory(export)
 endif()

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <title>A wave along a curve, rings from a point, three markers</title>
+  <path id="guide" d="M 140 600 C 460 340 800 800 1120 520" fill="none" stroke="#bdc3c7" stroke-width="3" stroke-dasharray="10 10"/>
+  <path id="wave" d="M 140 600 C 460 340 800 800 1120 520" fill="none" stroke="#c0392b" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle id="source" cx="1280" cy="300" r="14" fill="#2980b9"/>
+  <circle id="ring-1" cx="1280" cy="300" r="8" fill="none" stroke="#2980b9" stroke-width="6"/><circle id="ring-2" cx="1280" cy="300" r="8" fill="none" stroke="#2980b9" stroke-width="6"/><circle id="ring-3" cx="1280" cy="300" r="8" fill="none" stroke="#2980b9" stroke-width="6"/><circle id="ring-4" cx="1280" cy="300" r="8" fill="none" stroke="#2980b9" stroke-width="6"/><circle id="ring-5" cx="1280" cy="300" r="8" fill="none" stroke="#2980b9" stroke-width="6"/>
+  <path id="marker-1" d="M300 224 L318 250 L300 276 L282 250 Z" fill="#f1c40f" stroke="#b7950b" stroke-width="3"/><path id="marker-2" d="M560 164 L578 190 L560 216 L542 190 Z" fill="#f1c40f" stroke="#b7950b" stroke-width="3"/><path id="marker-3" d="M820 234 L838 260 L820 286 L802 260 Z" fill="#f1c40f" stroke="#b7950b" stroke-width="3"/>
+</svg>
