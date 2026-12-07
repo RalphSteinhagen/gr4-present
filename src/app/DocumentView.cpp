@@ -370,6 +370,19 @@ struct InlinePen {
         float       top        = 0.0f;
         float       thickness  = 0.0f;
         ImU32       colour     = 0U;
+
+        void lengthen(const Canvas& into, float to) {
+            const float middle = 0.5f * (left + right);
+            for (ImDrawVert& vertex : std::span{into.list->VtxBuffer.Data + vertexFrom, static_cast<std::size_t>(vertexTo - vertexFrom)}) {
+                vertex.pos.x = vertex.pos.x > middle ? to : vertex.pos.x;
+            }
+            if (into.recording != nullptr) {
+                if (auto* shape = std::get_if<RecordedShape>(&into.recording->primitives[recorded]); shape != nullptr && shape->points.size() == 4UZ) {
+                    shape->points[2] = to;
+                }
+            }
+            right = to;
+        }
     };
     std::optional<Underline> underline = {};
 
@@ -383,34 +396,23 @@ struct InlinePen {
         }
     }
 
-    void lengthenUnderline(float to) {
-        const float middle = 0.5f * (underline->left + underline->right);
-        for (ImDrawVert& vertex : std::span{canvas.list->VtxBuffer.Data + underline->vertexFrom, static_cast<std::size_t>(underline->vertexTo - underline->vertexFrom)}) {
-            vertex.pos.x = vertex.pos.x > middle ? to : vertex.pos.x;
-        }
-        if (canvas.recording != nullptr) {
-            if (auto* shape = std::get_if<RecordedShape>(&canvas.recording->primitives[underline->recorded]); shape != nullptr && shape->points.size() == 4UZ) {
-                shape->points[2] = to;
-            }
-        }
-        underline->right = to;
-    }
-
     /// underlines words `from` one x `to` another, set at `size` on `baseline`: the line under the words before reaches
     /// them, and goes on under them unless they differ in colour or size
     void underlineTo(float from, float to, float baseline, float size, ImU32 colour) {
         const float thickness = std::max(1.0f, std::round(size * kUnderlineThicknessEms));
         const float top       = std::round(baseline + size * kUnderlineDropEms - 0.5f * thickness);
-        if (underline) {
-            const bool same = underline->top == top && underline->thickness == thickness && underline->colour == colour;
-            lengthenUnderline(same ? to : from);
+        if (underline.has_value()) {
+            Underline& open = *underline;
+            const bool same = open.top == top && open.thickness == thickness && open.colour == colour;
+            open.lengthen(canvas, same ? to : from);
             if (same) {
                 return;
             }
         }
-        underline = Underline{.vertexFrom = canvas.list->VtxBuffer.Size, .vertexTo = 0, .recorded = canvas.recording != nullptr ? canvas.recording->primitives.size() : 0UZ, .left = from, .right = to, .top = top, .thickness = thickness, .colour = colour};
+        Underline line{.vertexFrom = canvas.list->VtxBuffer.Size, .vertexTo = 0, .recorded = canvas.recording != nullptr ? canvas.recording->primitives.size() : 0UZ, .left = from, .right = to, .top = top, .thickness = thickness, .colour = colour};
         canvas.filledRect(ImVec2{from, top}, ImVec2{to, top + thickness}, colour);
-        underline->vertexTo = canvas.list->VtxBuffer.Size;
+        line.vertexTo = canvas.list->VtxBuffer.Size;
+        underline     = line;
     }
 
     void word(std::string_view text, ImU32 colour, ImFont* font, float size, bool underlined = false) {
