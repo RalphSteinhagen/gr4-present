@@ -35,6 +35,11 @@ const boost::ut::suite<"DocumentHtml"> tests = [] {
         expect(documentHtml(sectionsOf(deck)) == std::string{R"(<section id="n"><h1>Notes</h1><p>A claim stands.</p></section>)"}) << documentHtml(sectionsOf(deck));
     };
 
+    "underlined words are marked up as underlined, inside their colour"_test = [] {
+        const Document deck = parseMarkdown("# Cover {#c}\n\nBy [**A.** Name]{underline colour=#ffff00}.\n");
+        expect(documentHtml(sectionsOf(deck)) == std::string{R"(<section id="c"><h1>Cover</h1><p>By <span style="color:#ffff00"><u><strong>A.</strong></u></span><span style="color:#ffff00"><u> Name</u></span>.</p></section>)"}) << documentHtml(sectionsOf(deck));
+    };
+
     "an empty deck gives no sections"_test = [] { expect(documentHtml({}).empty()); };
 };
 

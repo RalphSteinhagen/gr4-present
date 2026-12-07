@@ -636,7 +636,7 @@ colours: { text: { light: "#000000", dark: "#ffffff" } }  # or one for both
 :::deck {frame}
 A deck names TrueType faces in its package, by role (body, bold, italic, mono, title) or by a name of its own, and sets its sizes once.
 A slide picks one up with `font:` and `size:` in its `:::layout`.
-`colours: text` inks its words, once or per scheme; on a master each box takes the scheme's ink that suits the drawing under it, whatever the system's scheme. `[a few words]{colour=#c00000}` ink only those; `{size=caption}` sets the deck's caption size.
+`colours: text` inks its words, once or per scheme; on a master each box takes the scheme's ink that suits the drawing under it, whatever the system's scheme. `[a few words]{colour=#c00000}` ink only those, `{underline}` underlines them; `{size=caption}` sets the deck's caption size.
 :::
 
 :::box_md {frame size=95%}
@@ -656,18 +656,19 @@ This whole box is written by hand, a fifth larger than the body.
 ```markdown
 In the body face, [by hand]{font=hand},
 [half again]{size=150%}, [at 12 pt]{size=12pt},
-[1.2 em]{size=1.2em}, and `code` stays mono.
+[1.2 em]{size=1.2em}, [underlined]{underline},
+and `code` stays mono.
 ```
 :::
 
 :::span {frame}
-In the body face, [by hand]{font=hand}, [half again]{size=150%}, [at 12 pt]{size=12pt}, [1.2 em]{size=1.2em}, and `code` stays mono.
+In the body face, [by hand]{font=hand}, [half again]{size=150%}, [at 12 pt]{size=12pt}, [1.2 em]{size=1.2em}, [underlined]{underline}, and `code` stays mono.
 :::
 
 :::notes
 A deck brings its own faces in `index.yml`: a role (body, bold, italic, bolditalic, mono, title) or a name of its own,
 as a TrueType file in the package -- TrueType because that is what the PDF export can embed. A slide sets `font:` and
-`size:` in its layout, a box in its braces, a few words as `[words]{font=... size=...}`. Sizes are points at 1280 x
+`size:` in its layout, a box in its braces, a few words as `[words]{font=... size=... colour=... underline}`. Sizes are points at 1280 x
 720, or relative: 80 % or 1.2em of what surrounds them. A glyph the face lacks comes from the built-in Liberation face
 behind it, and the problems list notes it once. Auto-shrink stops at the 12 pt floor, but never shrinks a size the
 author set. Patrick Hand is by Patrick Wagesreiter, under the SIL Open Font License.

@@ -269,11 +269,12 @@ Content too tall for its box shrinks to the 12 pt floor; what still does not fit
 Written by hand, a fifth larger.
 :::
 
-[by hand]{font=hand}, [half again]{size=150%}, [12 pt]{size=12pt}, [red]{colour=#c00000}
+[by hand]{font=hand}, [half again]{size=150%}, [12 pt]{size=12pt}, [red]{colour=#c00000}, [underlined]{underline}
 ```
 
 Faces are TrueType files registered in `index.yml` by role (`body`, `bold`, `italic`, `bolditalic`, `mono`, `title`)
 or by name. Sizes are points at 1280 × 720 or relative (`80%`, `1.2em`, `caption`).
+`{underline}` (Pandoc's `{.underline}`) draws one line under the words in their ink, `underline=off` takes it back.
 
 </details>
 

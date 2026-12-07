@@ -115,6 +115,31 @@ const suite<"Markdown"> markdownTests = [] {
         expect(document.blocks.front().spans == expected);
     };
 
+    "a span's words are underlined by a bare flag or Pandoc's class, beside its other keys and inside its emphasis"_test = [] {
+        const Document                document = parseMarkdown("by [**A. Name**]{underline colour=#ffff00 size=120%} and [B]{.underline}\n");
+        const std::vector<InlineSpan> expected{
+            InlineSpan{.kind = InlineKind::text, .text = "by ", .target = {}},
+            InlineSpan{.kind = InlineKind::strong, .text = "A. Name", .target = {}, .size = "120%", .colour = "#ffff00", .underline = true},
+            InlineSpan{.kind = InlineKind::text, .text = " and ", .target = {}},
+            InlineSpan{.kind = InlineKind::text, .text = "B", .target = {}, .underline = true},
+        };
+        expect(document.blocks.front().spans == expected);
+        expect(document.blocks.front().spans[1].underlined() && !document.blocks.front().spans[0].underlined());
+    };
+
+    "underline=off is a style of its own, and takes the line back inside underlined words"_test = [] {
+        const Document                document = parseMarkdown("[a [b]{underline=off} c]{underline} [d]{underline=no}\n");
+        const std::vector<InlineSpan> expected{
+            InlineSpan{.kind = InlineKind::text, .text = "a ", .target = {}, .underline = true},
+            InlineSpan{.kind = InlineKind::text, .text = "b", .target = {}, .underline = false},
+            InlineSpan{.kind = InlineKind::text, .text = " c", .target = {}, .underline = true},
+            InlineSpan{.kind = InlineKind::text, .text = " ", .target = {}},
+            InlineSpan{.kind = InlineKind::text, .text = "d", .target = {}, .underline = false},
+        };
+        expect(document.blocks.front().spans == expected);
+        expect(!document.blocks.front().spans[4].underlined());
+    };
+
     "a span inside a span keeps its own face and takes the outer one's size"_test = [] {
         const Document                document = parseMarkdown("[a [b]{font=hand}]{font=mono size=12pt}\n");
         const std::vector<InlineSpan> expected{
