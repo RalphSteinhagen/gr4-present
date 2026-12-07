@@ -28,6 +28,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -446,6 +447,9 @@ const std::string kFarTooMuch = [] {
 // words set at their own size and face, beside the body they sit in
 constexpr std::string_view kSpans = "# Spans {#spans}\n\nbody [double]{size=200%} [nine]{size=9pt} [mmmm]{font=mono} end\n";
 
+// words in their own colour on a slide half faded, as a zoom draws the slides it passes between
+constexpr std::string_view kColouredFaded = "# Coloured {#coloured}\n\nbody [red]{colour=#c00000} end\n";
+
 // one paragraph that arrives at step 1, the way each fixture below says, frozen half-way through
 [[nodiscard]] std::string arriving(std::string_view how) { return std::format("# Arrives {{#arrives}}\n\nalready here\n\n:::step {{{} dur=1}}\n\nThese words arrive on a line of their own.\n", how); }
 const std::string         kArriveDone      = arriving("in=fade");
@@ -524,6 +528,7 @@ const std::vector<Scenario>& kScenarios = *new std::vector<Scenario>{
     {.name = "document-size-below-floor", .scheme = ColourScheme::dark, .step = 0, .source = kFarTooMuch, .slideSize = "10pt"},
     {.name = "document-size-above-floor", .scheme = ColourScheme::dark, .step = 0, .source = kFarTooMuch, .slideSize = "24pt"},
     {.name = "document-spans", .scheme = ColourScheme::dark, .step = 0, .source = kSpans},
+    {.name = "document-colour-faded", .scheme = ColourScheme::dark, .step = 0, .source = kColouredFaded, .opacity = 0.5f},
     {.name = "document-arrive-done", .scheme = ColourScheme::dark, .step = 1, .source = kArriveDone},
     {.name = "document-arrive-grow", .scheme = ColourScheme::dark, .step = 1, .source = kArriveGrow, .stepSeconds = 0.5f},
     {.name = "document-arrive-rise-left", .scheme = ColourScheme::dark, .step = 1, .source = kArriveRiseLeft, .stepSeconds = 0.5f},
@@ -685,7 +690,6 @@ void drawScenario(const Scenario& scenario) {
     if (scenario.useMaster) {
         view.layout         = &master;
         view.footerText     = "gr4-present \xe2\x80\xa2 a talk";
-        view.opacity        = scenario.opacity;
         view.layoutBackdrop = masterFigures.get("figures/master.svg", static_cast<std::uint32_t>(ImGui::GetMainViewport()->Size.x), hiddenAt(master, scenario.step));
         if (const Area* framed = master.find(scenario.anchor); framed != nullptr) {
             view.cameraFrame = Rectangle{.x = framed->x, .y = framed->y, .width = framed->width, .height = framed->height};
@@ -708,6 +712,7 @@ void drawScenario(const Scenario& scenario) {
             return false;
         };
     }
+    view.opacity             = scenario.opacity;
     PageRecording& recording = gRecordings[scenario.name];
     recording                = {}; // the frame drawn last is the one kept
     view.recording           = &recording;
@@ -1160,6 +1165,20 @@ const boost::ut::suite<"DocumentView"> documentViewTests = [] {
             const float advances = static_cast<float>(mono->text.size());
             expect(std::abs(mono->area.width - advances * 1229.0f / (1705.0f + 615.0f) * body.height) < 1.0f) << "'" << mono->text << "' in mono is " << mono->area.width << " px wide";
         }
+    };
+
+    "words in their own colour fade with the slide, as the words around them do"_test = [] {
+        const PageRecording& page    = gRecordings["document-colour-faded"];
+        const auto           alphaOf = [&page](std::string_view word) {
+            for (const RecordedPrimitive& primitive : page.primitives) {
+                if (const auto* text = std::get_if<RecordedText>(&primitive); text != nullptr && text->text.starts_with(word)) {
+                    return (text->colour & IM_COL32_A_MASK) >> IM_COL32_A_SHIFT;
+                }
+            }
+            return 0U;
+        };
+        expect(lt(alphaOf("body"), 0xC0U) && gt(alphaOf("body"), 0x40U)) << "the slide was not drawn half faded";
+        expect(eq(alphaOf("red"), alphaOf("body"))) << "the coloured word is not as faded as the body";
     };
 
     "a figure is captioned with its number under its picture, and the text names it by that number"_test = [] {

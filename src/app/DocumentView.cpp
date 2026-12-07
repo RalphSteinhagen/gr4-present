@@ -133,13 +133,13 @@ constexpr float kVideoControlsHeightLines = kVideoBarGapLines + kVideoBarHeightL
     return plain && span.font.empty() && textFace != nullptr ? textFace : chosen.forKind(span.kind);
 }
 
-/// the span's own colour where `[words]{colour=#rrggbb}` names one, else the ink around it
+/// the span's own colour where `[words]{colour=#rrggbb}` names one, faded as the ink around it is, else that ink
 [[nodiscard]] ImU32 inkOf(const InlineSpan& span, ImU32 surrounding) noexcept {
     if (span.colour.empty()) {
         return surrounding;
     }
     const std::optional<Rgb> own = parseHexColour(span.colour);
-    return own ? IM_COL32(own->red, own->green, own->blue, 0xFF) : surrounding;
+    return own ? IM_COL32(own->red, own->green, own->blue, (surrounding & IM_COL32_A_MASK) >> IM_COL32_A_SHIFT) : surrounding;
 }
 
 /// a span's `size=` in pixels: points at the deck's reference, or a share of `around`
