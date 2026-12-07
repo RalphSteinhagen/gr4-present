@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <format>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <span>
@@ -450,6 +451,14 @@ constexpr std::string_view kSpans = "# Spans {#spans}\n\nbody [double]{size=200%
 // words in their own colour on a slide half faded, as a zoom draws the slides it passes between
 constexpr std::string_view kColouredFaded = "# Coloured {#coloured}\n\nbody [red]{colour=#c00000} end\n";
 
+// a name underlined as on a cover, one in its own colour and size across its emphasis, one with spaces inside its
+// brackets, a paragraph that breaks across lines, and underlined words a later step reveals
+constexpr std::string_view kUnderlined = "# Underlined {#underlined}\n\n"
+                                         "By [Grace B. Hopper]{underline}, [**A.** Name]{underline colour=#ffff00 size=120%} and [ padded ]{underline} end.\n\n"
+                                         "[Every word of this paragraph is underlined, and it runs on long enough to break across lines of the reading column, "
+                                         "so that each line it takes has a line of its own under it, which stops at the last letter on that line.]{underline}\n\n"
+                                         ":::step\n\n[Revealed later]{underline}\n";
+
 // one paragraph that arrives at step 1, the way each fixture below says, frozen half-way through
 [[nodiscard]] std::string arriving(std::string_view how) { return std::format("# Arrives {{#arrives}}\n\nalready here\n\n:::step {{{} dur=1}}\n\nThese words arrive on a line of their own.\n", how); }
 const std::string         kArriveDone      = arriving("in=fade");
@@ -529,6 +538,7 @@ const std::vector<Scenario>& kScenarios = *new std::vector<Scenario>{
     {.name = "document-size-above-floor", .scheme = ColourScheme::dark, .step = 0, .source = kFarTooMuch, .slideSize = "24pt"},
     {.name = "document-spans", .scheme = ColourScheme::dark, .step = 0, .source = kSpans},
     {.name = "document-colour-faded", .scheme = ColourScheme::dark, .step = 0, .source = kColouredFaded, .opacity = 0.5f},
+    {.name = "document-underlined", .scheme = ColourScheme::dark, .step = 0, .source = kUnderlined},
     {.name = "document-arrive-done", .scheme = ColourScheme::dark, .step = 1, .source = kArriveDone},
     {.name = "document-arrive-grow", .scheme = ColourScheme::dark, .step = 1, .source = kArriveGrow, .stepSeconds = 0.5f},
     {.name = "document-arrive-rise-left", .scheme = ColourScheme::dark, .step = 1, .source = kArriveRiseLeft, .stepSeconds = 0.5f},
@@ -1179,6 +1189,73 @@ const boost::ut::suite<"DocumentView"> documentViewTests = [] {
         };
         expect(lt(alphaOf("body"), 0xC0U) && gt(alphaOf("body"), 0x40U)) << "the slide was not drawn half faded";
         expect(eq(alphaOf("red"), alphaOf("body"))) << "the coloured word is not as faded as the body";
+    };
+
+    "underlined words have one line under them per line they take, from their first letter to their last"_test = [] {
+        const PageRecording&        page  = gRecordings["document-underlined"];
+        const std::vector<TextRun>& runs  = gRuns["document-underlined"];
+        const auto                  runOf = [&runs](std::string_view word) {
+            const auto found = std::ranges::find_if(runs, [word](const TextRun& run) { return run.text == word; });
+            return found == runs.end() ? TextRun{} : *found;
+        };
+        const auto endOf = [](const TextRun& run) { return run.area.x + run.area.width; };
+        const auto inkOf = [&page](std::string_view word) {
+            for (const RecordedPrimitive& primitive : page.primitives) {
+                if (const auto* text = std::get_if<RecordedText>(&primitive); text != nullptr && text->text == word) {
+                    return text->colour;
+                }
+            }
+            return 0U;
+        };
+        std::vector<RecordedShape> lines;
+        for (const RecordedPrimitive& primitive : page.primitives) {
+            if (const auto* shape = std::get_if<RecordedShape>(&primitive); shape != nullptr && shape->kind == RecordedShapeKind::filledRect && shape->points.size() == 4UZ) {
+                lines.push_back(*shape);
+            }
+        }
+        const auto lineFrom = [&lines](const TextRun& run) {
+            const auto found = std::ranges::find_if(lines, [&run](const RecordedShape& line) { return std::abs(line.points[0] - run.area.x) < 0.01f && line.points[1] > run.area.y && line.points[1] < run.area.y + run.area.height; });
+            return found == lines.end() ? std::optional<RecordedShape>{} : std::optional{*found};
+        };
+
+        const TextRun                      grace = runOf("Grace ");
+        const std::optional<RecordedShape> name  = lineFrom(grace);
+        expect(name.has_value()) << "no line under the name";
+        if (name) {
+            const float size = grace.area.height;
+            expect(std::abs(name->points[2] - endOf(runOf("Hopper"))) < 0.01f) << "the line ends at " << name->points[2] << ", not at the name's last letter";
+            expect(name->points[1] > grace.area.y + 0.8f * size && name->points[3] < grace.area.y + size) << "the line lies below the baseline, inside the line of text";
+            expect(eq(name->points[3] - name->points[1], std::max(1.0f, std::round(0.07f * size)))) << "0.07 em thick";
+            expect(eq(name->colour, inkOf("Grace "))) << "in the words' ink";
+        }
+
+        const std::optional<RecordedShape> coloured = lineFrom(runOf("A."));
+        expect(coloured.has_value() && std::abs(coloured->points[2] - endOf(runOf("Name"))) < 0.01f) << "one line under `**A.** Name`, bold and regular alike";
+        expect(coloured.has_value() && eq(coloured->colour, IM_COL32(0xFF, 0xFF, 0x00, 0xFF))) << "in the span's own colour";
+        expect(!lineFrom(runOf("Name")).has_value()) << "a second line starts under `Name`";
+
+        const TextRun                      padded     = runOf("padded ");
+        const std::optional<RecordedShape> paddedLine = lineFrom(padded);
+        expect(paddedLine.has_value() && paddedLine->points[2] < endOf(padded) - 1.0f && paddedLine->points[2] > padded.area.x + 0.5f * padded.area.width) << "a line under `padded` alone, not under the spaces around it";
+
+        // the long paragraph: one line under each line of its words, ending at the last letter there, not at the space
+        const auto                               every = std::ranges::find_if(runs, [](const TextRun& run) { return run.text == "Every "; });
+        std::vector<std::pair<TextRun, TextRun>> rows; // first and last word of each line
+        for (auto run = every; run != runs.end(); ++run) {
+            if (rows.empty() || run->area.y > rows.back().first.area.y + 1.0f) {
+                rows.emplace_back(*run, *run);
+            }
+            rows.back().second = *run;
+        }
+        expect(ge(rows.size(), 2UZ)) << "the paragraph did not break";
+        for (const auto& [first, last] : rows) {
+            const std::optional<RecordedShape> under = lineFrom(first);
+            expect(under.has_value()) << "no line under the line starting `" << first.text << "`";
+            const std::string_view inked = std::string_view{last.text}.substr(0UZ, last.text.find_last_not_of(' ') + 1UZ);
+            expect(under.has_value() && under->points[2] <= endOf(last) + 0.01f && (inked.size() < last.text.size() ? under->points[2] < endOf(last) - 1.0f : std::abs(under->points[2] - endOf(last)) < 0.01f)) << "the line under `" << first.text << "...` ends at " << (under ? under->points[2] : 0.0f) << ", `" << last.text << "` ends at " << endOf(last);
+        }
+        expect(!std::ranges::contains(runs, std::string{"Revealed "}, &TextRun::text)) << "the words of the next step were drawn";
+        expect(eq(lines.size(), 3UZ + rows.size())) << "a line under words not underlined, or under words not shown yet";
     };
 
     "a figure is captioned with its number under its picture, and the text names it by that number"_test = [] {

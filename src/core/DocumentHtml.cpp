@@ -33,6 +33,10 @@ void appendSpans(std::string& html, std::span<const InlineSpan> spans) {
         if (colour) {
             html += std::format("<span style=\"color:#{:02x}{:02x}{:02x}\">", colour->red, colour->green, colour->blue);
         }
+        const bool underlined = span.underlined() && span.kind != InlineKind::footnote; // a mark leaves no text here
+        if (underlined) {
+            html += "<u>";
+        }
         switch (span.kind) {
         case InlineKind::text: appendEscaped(html, span.text); break;
         case InlineKind::emphasis: wrapped("em", span.text); break;
@@ -60,6 +64,9 @@ void appendSpans(std::string& html, std::span<const InlineSpan> spans) {
             appendEscaped(html, span.text);
             html += "\">";
             break;
+        }
+        if (underlined) {
+            html += "</u>";
         }
         if (colour) {
             html += "</span>";

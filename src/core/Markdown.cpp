@@ -102,7 +102,7 @@ void appendText(std::vector<InlineSpan>& spans, std::string_view text) {
     if (text.empty()) {
         return;
     }
-    if (!spans.empty() && spans.back().kind == InlineKind::text && spans.back().font.empty() && spans.back().size.empty() && spans.back().colour.empty()) {
+    if (!spans.empty() && spans.back().kind == InlineKind::text && spans.back().font.empty() && spans.back().size.empty() && spans.back().colour.empty() && !spans.back().underline.has_value()) {
         spans.back().text.append(text);
         return;
     }
@@ -132,11 +132,12 @@ struct Match {
 
 /// `[words]{font=hand size=80%}`, a bracketed span: the words, and the face and size they are set in
 struct StyledSpan {
-    std::size_t      consumed = 0UZ;
-    std::string_view words;
-    std::string      font;
-    std::string      size;
-    std::string      colour = {}; // `colour=` or `color=`, as written
+    std::size_t         consumed = 0UZ;
+    std::string_view    words;
+    std::string         font;
+    std::string         size;
+    std::string         colour    = {}; // `colour=` or `color=`, as written
+    std::optional<bool> underline = {}; // `underline` or Pandoc's `.underline`; `=off`, `=false` or `=no` takes it back
 };
 
 [[nodiscard]] StyledSpan matchStyledSpan(std::string_view text) {
@@ -159,7 +160,7 @@ struct StyledSpan {
     if (braceEnd == std::string_view::npos) {
         return {};
     }
-    StyledSpan styled{.consumed = braceEnd + 1UZ, .words = text.substr(1UZ, close - 1UZ), .font = {}, .size = {}, .colour = {}};
+    StyledSpan styled{.consumed = braceEnd + 1UZ, .words = text.substr(1UZ, close - 1UZ), .font = {}, .size = {}, .colour = {}, .underline = {}};
     for (auto& [key, value] : fenceOptionsOf(text.substr(close + 1UZ, braceEnd - close))) {
         if (key == "font") {
             styled.font = std::move(value);
@@ -167,10 +168,12 @@ struct StyledSpan {
             styled.size = std::move(value);
         } else if (key == "colour" || key == "color") {
             styled.colour = std::move(value);
+        } else if (key == "underline") {
+            styled.underline = value != "off" && value != "false" && value != "no";
         }
     }
     // `[x]{#id}` and other braces after a bracket are not a style, and stay as they were written
-    return styled.font.empty() && styled.size.empty() && styled.colour.empty() ? StyledSpan{} : styled;
+    return styled.font.empty() && styled.size.empty() && styled.colour.empty() && !styled.underline.has_value() ? StyledSpan{} : styled;
 }
 
 /// `[^label]`, a footnote or citation reference; the label goes in the target, as a link's does
@@ -250,9 +253,10 @@ struct StyledSpan {
             if (const StyledSpan styled = matchStyledSpan(rest); styled.consumed > 0UZ) {
                 appendText(spans, text.substr(plain, index - plain));
                 for (InlineSpan inner : parseInlines(styled.words)) {
-                    inner.font   = inner.font.empty() ? styled.font : inner.font;
-                    inner.size   = inner.size.empty() ? styled.size : inner.size;
-                    inner.colour = inner.colour.empty() ? styled.colour : inner.colour;
+                    inner.font      = inner.font.empty() ? styled.font : inner.font;
+                    inner.size      = inner.size.empty() ? styled.size : inner.size;
+                    inner.colour    = inner.colour.empty() ? styled.colour : inner.colour;
+                    inner.underline = inner.underline.has_value() ? inner.underline : styled.underline;
                     spans.push_back(std::move(inner));
                 }
                 index += styled.consumed;

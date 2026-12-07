@@ -18,6 +18,7 @@
 #include <array>
 #include <cassert>
 #include <cfloat>
+#include <cmath>
 #include <format>
 #include <numbers>
 #include <numeric>
@@ -99,6 +100,8 @@ constexpr float kDisplayFormulaScale      = 1.35f;
 constexpr float kFootnoteMarkerScale      = 0.7f;
 constexpr float kFootnoteScale            = 0.62f;
 constexpr float kReferenceScale           = 0.72f;
+constexpr float kUnderlineDropEms         = 0.1f; // from the baseline to the middle of the line under underlined words
+constexpr float kUnderlineThicknessEms    = 0.07f;
 constexpr float kCaptionPullUp            = 0.6f; // of the gap after a picture: a caption belongs to the picture above it
 constexpr float kReferenceIndentLines     = 1.6f;
 constexpr float kQrLines                  = 9.5f; // scannable from the back of a room
@@ -357,16 +360,60 @@ struct InlinePen {
     float                                baseSize   = 0.0f;    // size of the words around a larger or smaller span
     float                                lineGrowth = 0.0f;    // how far a larger span on this line reaches below it
 
+    /// the line under the underlined words on this line so far: drawn with the first, lengthened by each one after
+    struct Underline {
+        int         vertexFrom = 0; // its rectangle in the draw list
+        int         vertexTo   = 0;
+        std::size_t recorded   = 0UZ; // and in the recording
+        float       left       = 0.0f;
+        float       right      = 0.0f;
+        float       top        = 0.0f;
+        float       thickness  = 0.0f;
+        ImU32       colour     = 0U;
+    };
+    std::optional<Underline> underline = {};
+
     void newline(std::string_view separator = " ") {
         pen.x = origin.x;
         pen.y += lineHeight + lineGrowth;
         lineGrowth = 0.0f;
+        underline.reset();
         if (canvas.runs != nullptr) {
             canvas.runs->breakWith(separator);
         }
     }
 
-    void word(std::string_view text, ImU32 colour, ImFont* font, float size) {
+    void lengthenUnderline(float to) {
+        const float middle = 0.5f * (underline->left + underline->right);
+        for (ImDrawVert& vertex : std::span{canvas.list->VtxBuffer.Data + underline->vertexFrom, static_cast<std::size_t>(underline->vertexTo - underline->vertexFrom)}) {
+            vertex.pos.x = vertex.pos.x > middle ? to : vertex.pos.x;
+        }
+        if (canvas.recording != nullptr) {
+            if (auto* shape = std::get_if<RecordedShape>(&canvas.recording->primitives[underline->recorded]); shape != nullptr && shape->points.size() == 4UZ) {
+                shape->points[2] = to;
+            }
+        }
+        underline->right = to;
+    }
+
+    /// underlines words `from` one x `to` another, set at `size` on `baseline`: the line under the words before reaches
+    /// them, and goes on under them unless they differ in colour or size
+    void underlineTo(float from, float to, float baseline, float size, ImU32 colour) {
+        const float thickness = std::max(1.0f, std::round(size * kUnderlineThicknessEms));
+        const float top       = std::round(baseline + size * kUnderlineDropEms - 0.5f * thickness);
+        if (underline) {
+            const bool same = underline->top == top && underline->thickness == thickness && underline->colour == colour;
+            lengthenUnderline(same ? to : from);
+            if (same) {
+                return;
+            }
+        }
+        underline = Underline{.vertexFrom = canvas.list->VtxBuffer.Size, .vertexTo = 0, .recorded = canvas.recording != nullptr ? canvas.recording->primitives.size() : 0UZ, .left = from, .right = to, .top = top, .thickness = thickness, .colour = colour};
+        canvas.filledRect(ImVec2{from, top}, ImVec2{to, top + thickness}, colour);
+        underline->vertexTo = canvas.list->VtxBuffer.Size;
+    }
+
+    void word(std::string_view text, ImU32 colour, ImFont* font, float size, bool underlined = false) {
         const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.data(), text.data() + text.size());
         if (pen.x > origin.x && pen.x + extent.x > right) {
             newline();
@@ -385,22 +432,29 @@ struct InlinePen {
                     links->push_back(DocumentView::LinkArea{.target = std::string{linkTarget}, .area = area});
                 }
             }
+            if (!underlined) {
+                underline.reset();
+            } else if (const std::string_view inked = text.substr(0UZ, text.find_last_not_of(' ') + 1UZ); !inked.empty()) {
+                // to the last letter: the spaces after a word are underlined once an underlined word follows them
+                const float inkRight = pen.x + font->CalcTextSizeA(size, FLT_MAX, 0.0f, inked.data(), inked.data() + inked.size()).x;
+                underlineTo(pen.x, inkRight, pen.y + lift + font->GetFontBaked(size)->Ascent, size, colour);
+            }
         }
         pen.x += extent.x;
     }
 
-    void run(std::string_view text, ImU32 colour, ImFont* font, float size) {
+    void run(std::string_view text, ImU32 colour, ImFont* font, float size, bool underlined = false) {
         std::size_t start = 0UZ;
         while (start < text.size()) {
             const auto space = text.find(' ', start);
             const auto end   = space == std::string_view::npos ? text.size() : space + 1UZ;
-            word(text.substr(start, end - start), colour, font, size);
+            word(text.substr(start, end - start), colour, font, size, underlined);
             start = end;
         }
     }
 
-    /// returns where it was drawn
-    Rectangle superscript(std::string_view text, ImU32 colour, float size) {
+    /// returns where it was drawn; a mark inside underlined words neither ends nor lengthens the line under them
+    Rectangle superscript(std::string_view text, ImU32 colour, float size, bool underlined = false) {
         ImFont* const font   = ImGui::GetFont();
         const float   raised = size * kFootnoteMarkerScale;
         const ImVec2  extent = font->CalcTextSizeA(raised, FLT_MAX, 0.0f, text.data(), text.data() + text.size());
@@ -409,6 +463,9 @@ struct InlinePen {
         }
         if (canvas) {
             canvas.text(font, raised, ImVec2{pen.x, pen.y - lineHeight * 0.1f}, colour, text);
+        }
+        if (!underlined) {
+            underline.reset();
         }
         const Rectangle drawn{.x = pen.x, .y = pen.y - lineHeight * 0.1f, .width = extent.x, .height = extent.y};
         pen.x += extent.x;
@@ -434,7 +491,7 @@ struct InlinePen {
     }
 
     /// blits a rasterised formula with its baseline on the text baseline, rather than its box on the line box
-    void formula(const PlacedFormula& placed, std::string_view latex, ImU32 tint, float size) {
+    void formula(const PlacedFormula& placed, std::string_view latex, ImU32 tint, float size, bool underlined) {
         const float width  = placed.texture.width;
         const float height = placed.texture.height;
         if (pen.x > origin.x && pen.x + width > right) {
@@ -444,32 +501,38 @@ struct InlinePen {
             const float ascent = ImGui::GetFont()->GetFontBaked(size)->Ascent;
             const float top    = pen.y + ascent - placed.baseline;
             canvas.image(placed.texture.id, ImVec2{pen.x, top}, ImVec2{pen.x + width, top + height}, ImVec2{0.0f, 0.0f}, ImVec2{1.0f, 1.0f}, tint, RecordedImageKind::formula, latex, size, false);
+            if (underlined) {
+                underlineTo(pen.x, pen.x + width, pen.y + ascent, size, tint);
+            } else {
+                underline.reset();
+            }
         }
         pen.x += width;
     }
 
     void span(const InlineSpan& inlineSpan, const Theme& theme, float size) {
-        baseSize             = size;
-        ImFont* const font   = faceOf(inlineSpan, faces, face);
-        const float   spanSz = sizeOf(inlineSpan, size);
-        const ImU32   ink    = inkOf(inlineSpan, theme.text);
+        baseSize                 = size;
+        ImFont* const font       = faceOf(inlineSpan, faces, face);
+        const float   spanSz     = sizeOf(inlineSpan, size);
+        const ImU32   ink        = inkOf(inlineSpan, theme.text);
+        const bool    underlined = inlineSpan.underlined();
         switch (inlineSpan.kind) {
         case InlineKind::strong:
         case InlineKind::emphasis:
-        case InlineKind::strongEmphasis: run(inlineSpan.text, ink, font, spanSz); return;
-        case InlineKind::code: run(inlineSpan.text, theme.fill, font, spanSz); return;
+        case InlineKind::strongEmphasis: run(inlineSpan.text, ink, font, spanSz, underlined); return;
+        case InlineKind::code: run(inlineSpan.text, theme.fill, font, spanSz, underlined); return;
         case InlineKind::math: {
             const PlacedFormula* rendered = formulas != nullptr && *formulas ? (*formulas)(inlineSpan.text, spanSz, false) : nullptr;
             if (rendered == nullptr || rendered->texture.id == 0) {
-                run(inlineSpan.text, theme.fill, font, spanSz); // the source, so the author sees what failed
+                run(inlineSpan.text, theme.fill, font, spanSz, underlined); // the source, so the author sees what failed
                 return;
             }
-            formula(*rendered, inlineSpan.text, theme.text, spanSz);
+            formula(*rendered, inlineSpan.text, theme.text, spanSz, underlined);
             return;
         }
         case InlineKind::footnote: { // one or several, as `citationsGrouped` joins them; an undefined label stays visible as `?`
             std::vector<int> numbers = inlineSpan.target | std::views::split(kCitationSeparator) | std::views::transform([this](auto label) { return numberOf(std::string_view{label}); }) | std::ranges::to<std::vector<int>>();
-            const Rectangle  drawn   = superscript(citationMarks(numbers), theme.fill, size);
+            const Rectangle  drawn   = superscript(citationMarks(numbers), theme.fill, size, underlined);
             std::erase(numbers, 0);                               // undefined: nothing to show or lead to
             if (canvas && links != nullptr && !numbers.empty()) { // hovered it shows the works, clicked it leads to their list
                 std::ranges::sort(numbers);
@@ -483,12 +546,12 @@ struct InlinePen {
             const Figure*     figure = figureOf(inlineSpan);
             const std::string target = figure != nullptr ? "#" + figure->sectionId : inlineSpan.target;
             linkTarget               = target;
-            run(figure != nullptr ? figure->name() : inlineSpan.text, theme.fill, font, spanSz);
+            run(figure != nullptr ? figure->name() : inlineSpan.text, theme.fill, font, spanSz, underlined);
             linkTarget = {};
             return;
         }
         case InlineKind::image:
-        case InlineKind::text: run(inlineSpan.text, ink, font, spanSz); return;
+        case InlineKind::text: run(inlineSpan.text, ink, font, spanSz, underlined); return;
         }
     }
 };

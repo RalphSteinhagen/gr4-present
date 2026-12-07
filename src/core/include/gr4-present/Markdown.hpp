@@ -23,6 +23,10 @@ struct InlineSpan {
     std::string size   = {}; // `[words]{size=80%}`, as written; empty is the surrounding size
     std::string colour = {}; // `[words]{colour=#c00000}`, as written; empty is the ink around it
 
+    std::optional<bool> underline = {}; // `[words]{underline}`, or `underline=off`; absent is as the words around it
+
+    [[nodiscard]] bool underlined() const noexcept { return underline.value_or(false); }
+
     bool operator==(const InlineSpan&) const = default;
 };
 
