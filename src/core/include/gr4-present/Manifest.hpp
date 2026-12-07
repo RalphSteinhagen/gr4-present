@@ -108,8 +108,9 @@ struct ManifestError {
     [[nodiscard]] std::string message() const;
 };
 
-/// this viewer's version, compared against a manifest's `viewer.minimumVersion`
-inline constexpr std::string_view kViewerVersion = "0.1";
+/// this viewer's version, as `project()` in CMakeLists.txt names it, compared against a manifest's
+/// `viewer.minimumVersion`
+[[nodiscard]] std::string_view viewerVersion() noexcept;
 
 /// true when `required` is no newer than `available`; both are dotted numbers, missing components read as zero
 [[nodiscard]] bool versionAtLeast(std::string_view available, std::string_view required) noexcept;
