@@ -37,6 +37,8 @@ foreach(_test IN LISTS _core_tests)
   add_test(NAME ${_test} COMMAND ${_test})
 endforeach()
 
+target_compile_definitions(qa_Manifest PRIVATE GR4_PRESENT_PROJECT_VERSION="${PROJECT_VERSION}")
+
 if(NOT EMSCRIPTEN)
   foreach(_test IN ITEMS qa_DeckFiles qa_Tar)
     target_compile_definitions(${_test} PRIVATE GR4_PRESENT_TAR_FIXTURES="${CMAKE_SOURCE_DIR}/test/fixtures/tar")

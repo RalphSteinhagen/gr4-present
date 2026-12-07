@@ -160,10 +160,12 @@ std::string ManifestError::message() const {
     case Kind::missingFormat: return "presentation manifest has no 'format' field";
     case Kind::unsupportedFormat: return std::format("unsupported manifest format '{}' (viewer supports '{}')", detail, kSupportedManifestFormat);
     case Kind::missingEntry: return "presentation manifest has no 'entry' field";
-    case Kind::viewerTooOld: return std::format("presentation needs viewer {} or newer, this is {}", detail, kViewerVersion);
+    case Kind::viewerTooOld: return std::format("presentation needs viewer {} or newer, this is {}", detail, viewerVersion());
     }
     return "unknown manifest error";
 }
+
+std::string_view viewerVersion() noexcept { return GR4_PRESENT_VERSION; }
 
 bool versionAtLeast(std::string_view available, std::string_view required) noexcept {
     const auto component = [](std::string_view& text) {
@@ -249,7 +251,7 @@ std::expected<Manifest, ManifestError> parseManifest(std::string_view yaml) {
     if (manifest.format != kSupportedManifestFormat) {
         return std::unexpected(ManifestError{.kind = ManifestError::Kind::unsupportedFormat, .detail = manifest.format});
     }
-    if (!manifest.minimumViewerVersion.empty() && !versionAtLeast(kViewerVersion, manifest.minimumViewerVersion)) {
+    if (!manifest.minimumViewerVersion.empty() && !versionAtLeast(viewerVersion(), manifest.minimumViewerVersion)) {
         return std::unexpected(ManifestError{.kind = ManifestError::Kind::viewerTooOld, .detail = manifest.minimumViewerVersion});
     }
     if (manifest.entry.empty()) {

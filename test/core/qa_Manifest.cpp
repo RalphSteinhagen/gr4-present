@@ -210,6 +210,16 @@ resources:
         expect(manifest.error().message().contains("column"));
     };
 
+    // Ground truth: `project(gr4-present VERSION ...)` in CMakeLists.txt
+    "the viewer is the version CMakeLists.txt names, and opens a deck that needs that version but not a newer one"_test = [] {
+        constexpr std::string_view kProject = GR4_PRESENT_PROJECT_VERSION;
+        expect(viewerVersion() == kProject) << "the viewer says it is " << viewerVersion() << ", CMakeLists.txt " << kProject;
+        const auto needed = parseManifest(std::format("format: gr4-presentation/1\nentry: talk.md\nviewer:\n  minimumVersion: \"{}\"\n", kProject));
+        expect(needed.has_value()) << (needed ? std::string{} : needed.error().message());
+        const auto newer = parseManifest(std::format("format: gr4-presentation/1\nentry: talk.md\nviewer:\n  minimumVersion: \"{}.1\"\n", kProject));
+        expect(!newer.has_value() && newer.error().message().ends_with(std::format("this is {}", kProject))) << "a deck that needs a newer viewer opens, or the refusal names another version";
+    };
+
     "a quoted version is read verbatim"_test = [] {
         const auto manifest = parseManifest("format: gr4-presentation/1\nentry: talk.md\nviewer:\n  minimumVersion: \"0.1.0\"\n");
         expect(manifest.has_value()) << (manifest ? std::string{} : manifest.error().message());
